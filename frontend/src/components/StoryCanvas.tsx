@@ -15,7 +15,7 @@ import {
   type NodeChange,
   type ReactFlowInstance,
 } from '@xyflow/react'
-import { Check, Copy, Focus, Hand, Layers3, ListFilter, LockKeyhole, MousePointer2, Plus, RotateCcw, Scan } from 'lucide-react'
+import { Check, Copy, Focus, Hand, Layers3, ListFilter, LockKeyhole, Maximize2, MousePointer2, Plus, RotateCcw, Scan } from 'lucide-react'
 import { getStoryNodeType, STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
 import { useStoryStore } from '../store'
 import type { GraphDensity, StoryNodeViewData } from '../types'
@@ -32,6 +32,9 @@ export function StoryCanvas() {
   const addEdge = useStoryStore((state) => state.addEdge)
   const addNode = useStoryStore((state) => state.addNode)
   const duplicateSelected = useStoryStore((state) => state.duplicateSelected)
+  const openNodePage = useStoryStore((state) => state.openNodePage)
+  const canvasViewport = useStoryStore((state) => state.canvasViewport)
+  const setCanvasViewport = useStoryStore((state) => state.setCanvasViewport)
   const [nodes, setNodes] = useState<Node<StoryNodeViewData>[]>([])
   const [edges, setEdges] = useState<Edge[]>([])
   const [locked, setLocked] = useState(false)
@@ -128,6 +131,7 @@ export function StoryCanvas() {
         <button className={`tool-button ${mode === 'box' ? 'active' : ''}`} title="框選多個節點" onClick={() => setMode('box')}><Scan size={17} /></button>
         <button className="tool-button" title="聚焦選取" disabled={!selectedNodeId && !selectedEdgeId} onClick={focusSelected}><Focus size={17} /></button>
         <button className="tool-button" title="複製節點（Ctrl+D）" disabled={!selectedNodeId} onClick={() => void duplicateSelected()}><Copy size={16} /></button>
+        <button className="tool-button" title="在完整頁面編輯節點" disabled={!selectedNodeId} onClick={() => openNodePage()}><Maximize2 size={16} /></button>
         <span className="toolbar-divider" />
         <div className="canvas-tool-menu">
           <button className={`tool-button ${openMenu === 'density' ? 'active' : ''}`} title="節點顯示密度" onClick={() => setOpenMenu((value) => value === 'density' ? null : 'density')}><Layers3 size={16} /></button>
@@ -149,6 +153,7 @@ export function StoryCanvas() {
         onNodesChange={onNodesChange}
         onInit={setFlowInstance}
         onNodeClick={(_, node) => { if (mode !== 'pan') selectNode(node.id) }}
+        onNodeDoubleClick={(_, node) => openNodePage(node.id)}
         onEdgeClick={(_, edge) => { if (mode !== 'pan') selectEdge(edge.id) }}
         onPaneClick={() => { selectNode(null); setOpenMenu(null) }}
         onNodeDragStop={(_, node) => moveNode(node.id, node.position.x, node.position.y)}
@@ -159,8 +164,11 @@ export function StoryCanvas() {
         panOnDrag={mode === 'pan'}
         selectionOnDrag={mode === 'box'}
         selectionMode={SelectionMode.Partial}
-        fitView
+        onMoveEnd={(_, viewport) => setCanvasViewport(viewport)}
+        defaultViewport={canvasViewport ?? { x: 0, y: 0, zoom: 1 }}
+        fitView={!canvasViewport}
         fitViewOptions={{ padding: 0.06, minZoom: 0.6, maxZoom: 1 }}
+        zoomOnDoubleClick={false}
         minZoom={0.35}
         maxZoom={1.6}
         proOptions={proOptions}
