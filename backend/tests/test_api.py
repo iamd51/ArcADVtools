@@ -174,6 +174,11 @@ def test_export_html_xlsx_and_pdf():
     assert html.status_code == 200
     assert "window.__PROJECT_DATA__" in html.text
     assert "幽町奇譚" in html.text
+    assert "劇情路線總覽" in html.text
+    assert 'id="mapViewport"' in html.text
+    assert "function renderRouteMap()" in html.text
+    assert "marker-end" in html.text
+    assert "zoomMap" in html.text
     xlsx = client.get("/api/projects/project-yumachi/exports/xlsx")
     assert xlsx.status_code == 200
     assert xlsx.content.startswith(b"PK")
