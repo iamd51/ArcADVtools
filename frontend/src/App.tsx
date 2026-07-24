@@ -1,0 +1,66 @@
+import { useEffect } from 'react'
+import { BottomEditor } from './components/BottomEditor'
+import { Inspector } from './components/Inspector'
+import { LeftSidebar } from './components/LeftSidebar'
+import { StoryCanvas } from './components/StoryCanvas'
+import { TopBar } from './components/TopBar'
+import { ValidationDrawer } from './components/ValidationDrawer'
+import { useStoryStore } from './store'
+
+export default function App() {
+  const load = useStoryStore((state) => state.load)
+  const deleteSelected = useStoryStore((state) => state.deleteSelected)
+  const graph = useStoryStore((state) => state.graph)
+  const selectedNodeId = useStoryStore((state) => state.selectedNodeId)
+  const selectedEdgeId = useStoryStore((state) => state.selectedEdgeId)
+  const copiedNodeId = useStoryStore((state) => state.copiedNodeId)
+  const copySelected = useStoryStore((state) => state.copySelected)
+  const pasteCopied = useStoryStore((state) => state.pasteCopied)
+  const duplicateSelected = useStoryStore((state) => state.duplicateSelected)
+
+  useEffect(() => { void load() }, [load])
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      const element = event.target as HTMLElement
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName) || element.isContentEditable) return
+      const modifier = event.ctrlKey || event.metaKey
+      if (modifier && event.key.toLowerCase() === 'c' && selectedNodeId) {
+        event.preventDefault()
+        copySelected()
+        return
+      }
+      if (modifier && event.key.toLowerCase() === 'v' && copiedNodeId) {
+        event.preventDefault()
+        void pasteCopied()
+        return
+      }
+      if (modifier && event.key.toLowerCase() === 'd' && selectedNodeId) {
+        event.preventDefault()
+        void duplicateSelected()
+        return
+      }
+      if (event.key !== 'Delete') return
+      const node = graph?.nodes.find((item) => item.id === selectedNodeId)
+      const message = selectedEdgeId ? '確定刪除選取的連線？' : node ? `確定刪除 ${node.readable_id} ${node.title}？相關連線也會移除。` : ''
+      if (message && window.confirm(message)) void deleteSelected()
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [copiedNodeId, copySelected, deleteSelected, duplicateSelected, graph, pasteCopied, selectedEdgeId, selectedNodeId])
+
+  return (
+    <div className="app-shell">
+      <TopBar />
+      <div className="app-body">
+        <LeftSidebar />
+        <main className="workspace">
+          <StoryCanvas />
+          <BottomEditor />
+        </main>
+        <Inspector />
+      </div>
+      <ValidationDrawer />
+    </div>
+  )
+}

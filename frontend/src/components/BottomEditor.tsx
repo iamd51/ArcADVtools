@@ -1,0 +1,262 @@
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { useEditor, EditorContent } from '@tiptap/react'
+import StarterKit from '@tiptap/starter-kit'
+import Placeholder from '@tiptap/extension-placeholder'
+import ImageExtension from '@tiptap/extension-image'
+import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
+import { Bold, Check, Columns3, Image as ImageIcon, Italic, Link as LinkIcon, Link2Off, List, ListOrdered, Plus, RefreshCw, Rows3, SlidersHorizontal, Table2, Trash2, Underline, Undo2, Redo2, X } from 'lucide-react'
+import { fetchAssets, fetchDocument, fetchScripts, importAsset, removeAsset, replaceAsset, saveDocument, saveScripts, useAsset } from '../api'
+import { useStoryStore } from '../store'
+import type { AssetRecord, ScriptBlock } from '../types'
+import { VariableEffectsEditor } from './VariableEffectsEditor'
+
+const AssetPicker = lazy(() => import('./AssetPicker').then((module) => ({ default: module.AssetPicker })))
+
+type Tab = 'design' | 'body' | 'script' | 'flow' | 'assets'
+
+export function BottomEditor() {
+  const graph = useStoryStore((state) => state.graph)
+  const selectedNodeId = useStoryStore((state) => state.selectedNodeId)
+  const saveStatus = useStoryStore((state) => state.saveStatus)
+  const reloadGraph = useStoryStore((state) => state.load)
+  const [activeTab, setActiveTab] = useState<Tab>('body')
+  const [scripts, setScripts] = useState<ScriptBlock[]>([])
+  const [wordCount, setWordCount] = useState(0)
+  const [loading, setLoading] = useState(false)
+  const [assets, setAssets] = useState<AssetRecord[]>([])
+  const [replacingAsset, setReplacingAsset] = useState<string | null>(null)
+  const [inlinePickerOpen, setInlinePickerOpen] = useState(false)
+  const [linkPanelOpen, setLinkPanelOpen] = useState(false)
+  const [linkUrl, setLinkUrl] = useState('')
+  const [tablePanelOpen, setTablePanelOpen] = useState(false)
+  const [expandedScriptId, setExpandedScriptId] = useState<string | null>(null)
+  const documentTimer = useRef<ReturnType<typeof setTimeout>>()
+  const scriptTimer = useRef<ReturnType<typeof setTimeout>>()
+  const node = graph?.nodes.find((item) => item.id === selectedNodeId)
+
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({
+        link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
+        underline: {},
+      }),
+      Table.configure({ resizable: true }), TableRow, TableHeader, TableCell,
+      ImageExtension.configure({ allowBase64: true }),
+      Placeholder.configure({ placeholder: '開始撰寫這個節點的完整劇情……' }),
+    ],
+    content: '',
+    editorProps: { attributes: { class: 'tiptap-editor' } },
+    onUpdate: ({ editor: activeEditor }) => {
+      const text = activeEditor.getText()
+      setWordCount(text.replace(/\s/g, '').length)
+      if (!selectedNodeId) return
+      if (documentTimer.current) clearTimeout(documentTimer.current)
+      documentTimer.current = setTimeout(() => void saveDocument(selectedNodeId, activeEditor.getJSON() as Record<string, unknown>, text), 700)
+    },
+  })
+
+  useEffect(() => {
+    if (!selectedNodeId || !editor) return
+    if (documentTimer.current) clearTimeout(documentTimer.current)
+    if (scriptTimer.current) clearTimeout(scriptTimer.current)
+    let current = true
+    setLoading(true)
+    Promise.all([fetchDocument(selectedNodeId), fetchScripts(selectedNodeId)]).then(([document, blocks]) => {
+      if (!current) return
+      editor.commands.setContent(document.tiptap_json)
+      setWordCount(document.plain_text.replace(/\s/g, '').length)
+      setScripts(blocks)
+      setLoading(false)
+    })
+    return () => {
+      current = false
+      if (documentTimer.current) clearTimeout(documentTimer.current)
+      if (scriptTimer.current) clearTimeout(scriptTimer.current)
+    }
+  }, [selectedNodeId, graph?.project.id, editor])
+
+  useEffect(() => {
+    if (activeTab !== 'assets') return
+    fetchAssets().then(setAssets).catch(() => setAssets([]))
+  }, [activeTab])
+
+  const updateScript = (id: string, key: keyof ScriptBlock, value: string) => {
+    const next = scripts.map((block) => block.id === id ? { ...block, [key]: value } : block)
+    setScripts(next)
+    if (!selectedNodeId) return
+    if (scriptTimer.current) clearTimeout(scriptTimer.current)
+    scriptTimer.current = setTimeout(() => void saveScripts(selectedNodeId, next), 650)
+  }
+
+  const addScript = () => {
+    if (!selectedNodeId) return
+    const next: ScriptBlock[] = [...scripts, {
+      id: `script-${crypto.randomUUID()}`, node_id: selectedNodeId, sort_order: scripts.length + 1,
+      block_type: 'TALK', speaker: '', text: '', expression: '', command: '', background: '', sound: '', notes: '',
+    }]
+    setScripts(next)
+    void saveScripts(selectedNodeId, next)
+  }
+
+  const deleteScript = (id: string) => {
+    if (!selectedNodeId || !confirm('確定刪除這一行開發腳本？')) return
+    const next = scripts.filter((block) => block.id !== id).map((block, index) => ({ ...block, sort_order: index + 1 }))
+    setScripts(next)
+    setExpandedScriptId(null)
+    void saveScripts(selectedNodeId, next)
+  }
+
+  const openLinkPanel = () => {
+    setLinkUrl(String(editor?.getAttributes('link').href ?? ''))
+    setLinkPanelOpen((value) => !value)
+    setTablePanelOpen(false)
+  }
+
+  const applyLink = () => {
+    if (!editor) return
+    let href = linkUrl.trim()
+    if (!href) return
+    if (!/^(https?:\/\/|mailto:|#|\/)/i.test(href)) href = `https://${href}`
+    editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
+    setLinkPanelOpen(false)
+  }
+
+  const removeLink = () => {
+    editor?.chain().focus().extendMarkRange('link').unsetLink().run()
+    setLinkUrl('')
+    setLinkPanelOpen(false)
+  }
+
+  const insertTable = () => {
+    editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+    setTablePanelOpen(false)
+  }
+
+  const coverAssets = useMemo(() => graph?.nodes.filter((item) => item.cover_url) ?? [], [graph])
+
+  const updateAssetFile = async (asset: AssetRecord, file?: File) => {
+    if (!file) return
+    setReplacingAsset(asset.id)
+    try {
+      await replaceAsset(asset.id, file)
+      await reloadGraph()
+      setAssets(await fetchAssets())
+    } finally {
+      setReplacingAsset(null)
+    }
+  }
+
+  const deleteUnusedAsset = async (asset: AssetRecord) => {
+    if (asset.usages.length || !confirm(`確定刪除未使用素材「${asset.name}」？`)) return
+    await removeAsset(asset.id)
+    setAssets((current) => current.filter((item) => item.id !== asset.id))
+  }
+
+  const insertExistingImage = async (asset: AssetRecord) => {
+    if (!selectedNodeId || !editor) return
+    const result = await useAsset(asset.id, selectedNodeId, 'body_inline')
+    editor.chain().focus().setImage({ src: result.url, alt: asset.name, title: asset.name }).run()
+  }
+
+  const insertUploadedImage = async (file: File) => {
+    if (!selectedNodeId || !editor) return
+    try {
+      const result = await importAsset(file, selectedNodeId, 'body_inline')
+      editor.chain().focus().setImage({ src: result.url, alt: file.name, title: file.name }).run()
+    } catch {
+      const reader = new FileReader()
+      reader.onload = () => editor.chain().focus().setImage({ src: String(reader.result), alt: file.name, title: file.name }).run()
+      reader.readAsDataURL(file)
+    }
+  }
+
+  const pasteImage = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    const file = Array.from(event.clipboardData.items).find((item) => item.type.startsWith('image/'))?.getAsFile()
+    if (!file) return
+    event.preventDefault()
+    void insertUploadedImage(new File([file], file.name || `貼上圖片-${Date.now()}.png`, { type: file.type }))
+  }
+
+  if (!node) return <section className="bottom-editor empty-bottom">選取節點後即可撰寫劇情與開發腳本。</section>
+
+  return (
+    <section className="bottom-editor">
+      <div className="editor-tabs">
+        <button className={activeTab === 'design' ? 'active' : ''} onClick={() => setActiveTab('design')}>劇情設計</button>
+        <button className={activeTab === 'body' ? 'active' : ''} onClick={() => setActiveTab('body')}>劇情正文</button>
+        <button className={activeTab === 'script' ? 'active' : ''} onClick={() => setActiveTab('script')}>開發腳本</button>
+        <button className={activeTab === 'flow' ? 'active' : ''} onClick={() => setActiveTab('flow')}>流程與變數</button>
+        <button className={activeTab === 'assets' ? 'active' : ''} onClick={() => setActiveTab('assets')}>素材</button>
+        <span className="editor-context">{node.readable_id}　{node.title}</span>
+      </div>
+      {activeTab === 'design' && (
+        <div className="design-grid">
+          <article><span>場景目的</span><p>{node.purpose || '尚未設定'}</p></article>
+          <article><span>玩家進入前知道什麼</span><p>主角只知道朋友在幽町失蹤，沒有警方正式紀錄。</p></article>
+          <article><span>本段新增／隱藏資訊</span><p>行李被提前送到房間；房東似乎認識主角。</p></article>
+          <article><span>情緒與演出意圖</span><p>親切表面下保持一點不合理，讓玩家主動懷疑。</p></article>
+        </div>
+      )}
+      {(activeTab === 'body' || activeTab === 'script') && (
+        <div className={`editor-split ${activeTab === 'script' ? 'script-focus' : ''}`}>
+          <div className="prose-pane">
+            <div className="format-toolbar">
+              <button title="復原" onClick={() => editor?.chain().focus().undo().run()}><Undo2 size={15} /></button>
+              <button title="重做" onClick={() => editor?.chain().focus().redo().run()}><Redo2 size={15} /></button>
+              <span className="toolbar-divider-mini" />
+              <select onChange={(event) => { const level = Number(event.target.value); if (!level) editor?.chain().focus().setParagraph().run(); else editor?.chain().focus().toggleHeading({ level: level as 1 | 2 | 3 }).run() }} defaultValue="0"><option value="0">段落</option><option value="2">標題</option><option value="3">小標</option></select>
+              <button title="粗體" className={editor?.isActive('bold') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleBold().run()}><Bold size={15} /></button>
+              <button title="斜體" className={editor?.isActive('italic') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleItalic().run()}><Italic size={15} /></button>
+              <button title="底線" className={editor?.isActive('underline') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleUnderline().run()}><Underline size={15} /></button>
+              <button title="項目清單" className={editor?.isActive('bulletList') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleBulletList().run()}><List size={15} /></button>
+              <button title="編號清單" className={editor?.isActive('orderedList') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleOrderedList().run()}><ListOrdered size={15} /></button>
+              <div className="toolbar-control">
+                <button title="插入連結" className={editor?.isActive('link') || linkPanelOpen ? 'active' : ''} onClick={openLinkPanel}><LinkIcon size={15} /></button>
+                {linkPanelOpen && <div className="toolbar-popover link-popover" onMouseDown={(event) => event.stopPropagation()}><div><strong>文字連結</strong><button title="關閉連結工具" onClick={() => setLinkPanelOpen(false)}><X size={13} /></button></div><input autoFocus aria-label="連結網址" placeholder="https://example.com" value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') applyLink() }} /><footer><button className="remove" disabled={!editor?.isActive('link')} onClick={removeLink}><Link2Off size={13} />移除</button><button className="apply" disabled={!linkUrl.trim()} onClick={applyLink}><Check size={13} />套用</button></footer></div>}
+              </div>
+              <button title="插入圖片" className={inlinePickerOpen ? 'active' : ''} onClick={() => setInlinePickerOpen(true)}><ImageIcon size={15} /></button>
+              <div className="toolbar-control">
+                <button title="表格工具" className={editor?.isActive('table') || tablePanelOpen ? 'active' : ''} onClick={() => { setTablePanelOpen((value) => !value); setLinkPanelOpen(false) }}><Table2 size={15} /></button>
+                {tablePanelOpen && <div className="toolbar-popover table-popover" onMouseDown={(event) => event.stopPropagation()}><strong>{editor?.isActive('table') ? '編輯表格' : '插入表格'}</strong>{!editor?.isActive('table') ? <button onClick={insertTable}><Table2 size={14} />插入 3 × 3 表格</button> : <><button onClick={() => editor.chain().focus().addRowAfter().run()}><Rows3 size={14} /><Plus size={10} />新增列</button><button onClick={() => editor.chain().focus().addColumnAfter().run()}><Columns3 size={14} /><Plus size={10} />新增欄</button><button onClick={() => editor.chain().focus().deleteRow().run()}><Rows3 size={14} />刪除列</button><button onClick={() => editor.chain().focus().deleteColumn().run()}><Columns3 size={14} />刪除欄</button><button className="danger" onClick={() => { editor.chain().focus().deleteTable().run(); setTablePanelOpen(false) }}><Trash2 size={14} />刪除表格</button></>}</div>}
+              </div>
+            </div>
+            <div className="prose-scroll" onPasteCapture={pasteImage}>{loading ? <div className="editor-loading">載入內容…</div> : <EditorContent editor={editor} />}</div>
+            <div className="editor-status"><span>字數：{wordCount}</span><span className={saveStatus}>{saveStatus === 'saving' ? '儲存中…' : '✓ 已儲存'}</span></div>
+          </div>
+          <div className="script-pane">
+            <div className="script-title"><strong>開發腳本</strong><button onClick={addScript}>＋ 新增行</button></div>
+            <div className="script-scroll">
+              <table><thead><tr><th>行號</th><th>類型</th><th>角色</th><th>內容</th><th>背景</th><th>音效</th><th aria-label="演出詳情" /></tr></thead>
+                <tbody>{scripts.map((block, index) => <Fragment key={block.id}>
+                  <tr className={expandedScriptId === block.id ? 'expanded' : ''}>
+                    <td>{index + 1}</td>
+                    <td><select value={block.block_type} onChange={(event) => updateScript(block.id, 'block_type', event.target.value)}><option>TALK</option><option>ACT</option><option>NARRATION</option><option>BG</option><option>BGM</option><option>SE</option><option>CHOICE</option><option>COMMAND</option></select></td>
+                    <td><input list="character-options" value={block.speaker} onChange={(event) => updateScript(block.id, 'speaker', event.target.value)} /></td>
+                    <td><textarea rows={1} value={block.text} onChange={(event) => updateScript(block.id, 'text', event.target.value)} /></td>
+                    <td><input list="location-options" value={block.background} onChange={(event) => updateScript(block.id, 'background', event.target.value)} /></td>
+                    <td><input value={block.sound} onChange={(event) => updateScript(block.id, 'sound', event.target.value)} /></td>
+                    <td><button className="script-detail-button" title={`編輯第 ${index + 1} 行演出欄位`} onClick={() => setExpandedScriptId((value) => value === block.id ? null : block.id)}><SlidersHorizontal size={13} /></button></td>
+                  </tr>
+                  {expandedScriptId === block.id && <tr className="script-detail-row"><td colSpan={7}><div className="script-detail-grid"><label>表情／姿勢<input value={block.expression} onChange={(event) => updateScript(block.id, 'expression', event.target.value)} placeholder="例如：困惑、微笑、轉身" /></label><label>演出指令<textarea rows={2} value={block.command} onChange={(event) => updateScript(block.id, 'command', event.target.value)} placeholder="例如：camera shake 0.3" /></label><label>製作備註<textarea rows={2} value={block.notes} onChange={(event) => updateScript(block.id, 'notes', event.target.value)} placeholder="交付給程式、美術或配音的備註" /></label><button className="delete-script-row" onClick={() => deleteScript(block.id)}><Trash2 size={13} />刪除此行</button></div></td></tr>}
+                </Fragment>)}</tbody>
+              </table>
+              <datalist id="character-options">{graph?.characters.map((item) => <option key={item.id} value={item.name} />)}</datalist>
+              <datalist id="location-options">{graph?.locations.map((item) => <option key={item.id} value={item.name} />)}</datalist>
+              {!scripts.length && <div className="empty-script"><p>這個節點還沒有開發腳本。</p><button onClick={addScript}>新增第一行</button></div>}
+            </div>
+          </div>
+        </div>
+      )}
+      {activeTab === 'flow' && <VariableEffectsEditor nodeId={node.id} />}
+      {activeTab === 'assets' && <div className="asset-library-grid">
+        {(assets.length ? assets : coverAssets.map((item) => ({ id: item.id, name: item.title, url: String(item.cover_url), thumbnail_url: String(item.cover_url), kind: 'scene', width: 0, height: 0, status: item.status, usages: [{ entity_id: item.id, usage_role: 'cover', label: `${item.readable_id} ${item.title}` }] }))).map((asset) => (
+          <figure key={asset.id}>
+            <img src={asset.thumbnail_url} alt={asset.name} />
+            <figcaption><strong>{asset.name}</strong><span>{asset.usages.length ? asset.usages.map((usage) => usage.label).join('、') : '尚未引用'}</span><label className="replace-asset"><RefreshCw size={12} />{replacingAsset === asset.id ? '替換中…' : '替換所有引用'}<input hidden type="file" accept="image/*" disabled={replacingAsset === asset.id} onChange={(event) => void updateAssetFile(asset, event.target.files?.[0])} /></label>{!asset.usages.length && <button className="delete-unused-asset" onClick={() => void deleteUnusedAsset(asset)}><Trash2 size={12} />刪除未使用素材</button>}</figcaption>
+          </figure>
+        ))}
+      </div>}
+      {inlinePickerOpen && <Suspense fallback={null}><AssetPicker open title="插入正文圖片" confirmLabel="插入圖片" onClose={() => setInlinePickerOpen(false)} onSelect={insertExistingImage} onUpload={insertUploadedImage} /></Suspense>}
+    </section>
+  )
+}
