@@ -1,0 +1,1718 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import io
+import json
+import mimetypes
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import uuid
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from PIL import Image, ImageOps
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from .migrations import SCHEMA_REVISION, migrate_database, update_manifest_schema
+from .models import Attachment, Asset, AssetUsage, Chapter, Character, Location, NodeDocument, Project, ScriptBlock, StoryEdge, StoryNode, Variable, VariableEffect, now_iso
+from .projects import create_project, delete_custom_template, list_project_templates, save_custom_template
+from .seed import PROJECT_ID as SEED_PROJECT_ID, seed_database
+
+
+BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])).resolve()
+ROOT = Path(os.environ.get("ARCADV_DATA_ROOT", str(BUNDLE_ROOT))).expanduser().resolve()
+DEFAULT_PROJECT_DIR = ROOT / "sample-project" / "幽町奇譚.storyproject"
+PROJECTS_ROOT = ROOT / "projects"
+RESTORED_PROJECTS = ROOT / "restored-projects"
+FIGMA_PUBLISH_ROOT = ROOT / "figma-publish"
+FIGMA_LATEST_FILE = FIGMA_PUBLISH_ROOT / "latest.json"
+ACTIVE_STATE_FILE = ROOT / ".storyplanner-active.json"
+PROJECT_REGISTRY_FILE = ROOT / ".storyplanner-projects.json"
+FRONTEND_ASSETS = BUNDLE_ROOT / "frontend" / "public" / "assets"
+bundled_sample = BUNDLE_ROOT / "sample-project" / "幽町奇譚.storyproject"
+if not DEFAULT_PROJECT_DIR.is_dir() and bundled_sample.is_dir():
+    DEFAULT_PROJECT_DIR.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(bundled_sample, DEFAULT_PROJECT_DIR)
+PROJECTS_ROOT.mkdir(parents=True, exist_ok=True)
+RESTORED_PROJECTS.mkdir(parents=True, exist_ok=True)
+FIGMA_PUBLISH_ROOT.mkdir(parents=True, exist_ok=True)
+
+
+def enable_foreign_keys(dbapi_connection, _) -> None:
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
+
+def manifest_data(path: Path) -> dict[str, Any]:
+    try:
+        return json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def registered_project_entries() -> list[dict[str, str]]:
+    if not PROJECT_REGISTRY_FILE.is_file():
+        return []
+    try:
+        data = json.loads(PROJECT_REGISTRY_FILE.read_text(encoding="utf-8"))
+        entries = data.get("projects", [])
+        return [
+            {"id": str(item["id"]), "path": str(item["path"])}
+            for item in entries
+            if isinstance(item, dict) and item.get("id") and item.get("path")
+        ]
+    except Exception:
+        return []
+
+
+def write_project_registry(entries: list[dict[str, str]]) -> None:
+    temporary = PROJECT_REGISTRY_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"projects": entries}, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(PROJECT_REGISTRY_FILE)
+
+
+def valid_project_directory(path: Path) -> bool:
+    return path.is_dir() and (path / "manifest.json").is_file() and (path / "project.db").is_file()
+
+
+def project_directories() -> list[Path]:
+    candidates = [DEFAULT_PROJECT_DIR]
+    candidates.extend(PROJECTS_ROOT.glob("*.storyproject"))
+    candidates.extend(path for path in RESTORED_PROJECTS.iterdir() if path.is_dir())
+    candidates.extend(Path(item["path"]) for item in registered_project_entries())
+    if ACTIVE_STATE_FILE.is_file():
+        try:
+            candidates.append(Path(json.loads(ACTIVE_STATE_FILE.read_text(encoding="utf-8"))["path"]))
+        except Exception:
+            pass
+    result: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        try:
+            resolved = candidate.expanduser().resolve()
+        except (OSError, RuntimeError):
+            continue
+        key = os.path.normcase(str(resolved))
+        if key not in seen and valid_project_directory(resolved):
+            seen.add(key)
+            result.append(resolved)
+    return result
+
+
+def register_project_directory(path_value: str) -> tuple[Path, dict[str, Any]]:
+    if not path_value.strip():
+        raise ValueError("請選擇 .storyproject 專案資料夾")
+    path = Path(path_value).expanduser().resolve()
+    if path.suffix.lower() != ".storyproject":
+        raise ValueError("請選擇副檔名為 .storyproject 的專案資料夾")
+    if not valid_project_directory(path):
+        raise ValueError("資料夾缺少 manifest.json 或 project.db")
+    manifest = manifest_data(path)
+    project_id = str(manifest.get("project_id", "")).strip()
+    if not project_id:
+        raise ValueError("manifest.json 缺少 project_id")
+    for existing in project_directories():
+        if existing != path and manifest_data(existing).get("project_id") == project_id:
+            raise ValueError(f"同一專案已從另一位置登錄：{existing}")
+    entries = [item for item in registered_project_entries() if item["id"] != project_id]
+    entries.append({"id": project_id, "path": str(path)})
+    write_project_registry(entries)
+    return path, manifest
+
+
+def choose_project_folder(mode: str, initial_path: str = "") -> str | None:
+    if os.name != "nt":
+        raise RuntimeError("原生資料夾選擇器目前僅支援 Windows；仍可直接貼上完整路徑")
+    description = "選擇要儲存專案的資料夾" if mode == "create" else "選擇要開啟的 .storyproject 資料夾"
+    start_path = Path(initial_path).expanduser() if initial_path.strip() else (PROJECTS_ROOT if mode == "create" else ROOT)
+    if not start_path.is_dir():
+        start_path = start_path.parent if start_path.parent.is_dir() else ROOT
+    script = """
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = $env:ARCADV_DIALOG_DESCRIPTION
+$dialog.ShowNewFolderButton = $true
+if (Test-Path -LiteralPath $env:ARCADV_INITIAL_PATH) { $dialog.SelectedPath = $env:ARCADV_INITIAL_PATH }
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($dialog.SelectedPath) }
+"""
+    environment = os.environ.copy()
+    environment["ARCADV_DIALOG_DESCRIPTION"] = description
+    environment["ARCADV_INITIAL_PATH"] = str(start_path.resolve())
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-STA", "-Command", script],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=environment,
+        creationflags=creation_flags, timeout=900, check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or "無法開啟資料夾選擇器")
+    selected = result.stdout.strip()
+    return selected or None
+
+
+def active_path_from_state() -> Path:
+    if ACTIVE_STATE_FILE.is_file():
+        try:
+            saved = Path(json.loads(ACTIVE_STATE_FILE.read_text(encoding="utf-8"))["path"]).resolve()
+            if saved in project_directories():
+                return saved
+        except Exception:
+            pass
+    return DEFAULT_PROJECT_DIR.resolve()
+
+
+PROJECT_DIR = active_path_from_state()
+DB_PATH = PROJECT_DIR / "project.db"
+ASSET_ORIGINALS = PROJECT_DIR / "assets" / "originals"
+ASSET_WEB = PROJECT_DIR / "assets" / "web"
+ASSET_THUMBS = PROJECT_DIR / "assets" / "thumbnails"
+ATTACHMENTS = PROJECT_DIR / "attachments"
+EXPORTS = PROJECT_DIR / "exports"
+ACTIVE_PROJECT_ID = manifest_data(PROJECT_DIR).get("project_id", SEED_PROJECT_ID)
+engine = None
+SessionLocal = None
+ACTIVE_SCHEMA_REVISION = ""
+
+
+def configure_project(path: Path, persist: bool = True) -> None:
+    global PROJECT_DIR, DB_PATH, ASSET_ORIGINALS, ASSET_WEB, ASSET_THUMBS, ATTACHMENTS, EXPORTS, ACTIVE_PROJECT_ID, ACTIVE_SCHEMA_REVISION, engine, SessionLocal
+    resolved = path.resolve()
+    if resolved not in project_directories():
+        raise HTTPException(404, "Project folder not found")
+    if engine is not None:
+        engine.dispose()
+    PROJECT_DIR = resolved
+    DB_PATH = PROJECT_DIR / "project.db"
+    ASSET_ORIGINALS = PROJECT_DIR / "assets" / "originals"
+    ASSET_WEB = PROJECT_DIR / "assets" / "web"
+    ASSET_THUMBS = PROJECT_DIR / "assets" / "thumbnails"
+    ATTACHMENTS = PROJECT_DIR / "attachments"
+    EXPORTS = PROJECT_DIR / "exports"
+    for folder in (ASSET_ORIGINALS, ASSET_WEB, ASSET_THUMBS, ATTACHMENTS, EXPORTS):
+        folder.mkdir(parents=True, exist_ok=True)
+    ACTIVE_PROJECT_ID = manifest_data(PROJECT_DIR).get("project_id", SEED_PROJECT_ID)
+    ACTIVE_SCHEMA_REVISION = migrate_database(DB_PATH)
+    update_manifest_schema(PROJECT_DIR, ACTIVE_SCHEMA_REVISION)
+    engine = create_engine(f"sqlite:///{DB_PATH.as_posix()}", connect_args={"check_same_thread": False})
+    event.listen(engine, "connect", enable_foreign_keys)
+    SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+    if persist:
+        ACTIVE_STATE_FILE.write_text(json.dumps({"path": str(PROJECT_DIR)}, ensure_ascii=False), encoding="utf-8")
+
+
+def backfill_seed_assets(session: Session) -> None:
+    definitions = {
+        "asset-seed-station": ("station.png", ["node-sc001"]),
+        "asset-seed-inn": ("inn.png", ["node-sc002", "node-sc011"]),
+        "asset-seed-ruins": ("ruins.png", ["node-sc010", "node-sc020"]),
+    }
+    for asset_id, (filename, node_ids) in definitions.items():
+        path = ASSET_ORIGINALS / filename
+        if not path.is_file():
+            continue
+        thumb_path = ASSET_THUMBS / filename
+        if not thumb_path.is_file() or thumb_path.stat().st_size > 600_000:
+            with Image.open(path) as source:
+                thumb = ImageOps.exif_transpose(source).copy()
+                thumb.thumbnail((320, 320), Image.Resampling.LANCZOS)
+                thumb.save(thumb_path, optimize=True)
+        asset = session.get(Asset, asset_id)
+        if not asset:
+            with Image.open(path) as image:
+                width, height = image.size
+            asset = Asset(
+                id=asset_id, project_id=SEED_PROJECT_ID, kind="scene", name=filename,
+                relative_path=f"assets/originals/{filename}", web_path=f"assets/web/{filename}",
+                thumbnail_path=f"assets/thumbnails/{filename}", mime_type="image/png",
+                width=width, height=height, hash=hashlib.sha256(path.read_bytes()).hexdigest(), status="final",
+            )
+            session.add(asset)
+        for node_id in node_ids:
+            usage_id = f"usage-{asset_id}-{node_id}"
+            if not session.get(AssetUsage, usage_id):
+                session.add(AssetUsage(id=usage_id, asset_id=asset_id, entity_type="story_node", entity_id=node_id, usage_role="cover"))
+
+
+configure_project(PROJECT_DIR, persist=False)
+with SessionLocal() as initial_session:
+    if PROJECT_DIR == DEFAULT_PROJECT_DIR.resolve():
+        seed_database(initial_session)
+        backfill_seed_assets(initial_session)
+        initial_session.commit()
+
+app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "https://www.figma.com", "https://figma.com", "null"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS), name="seed-assets")
+
+
+NODE_FIELDS = ["id", "chapter_id", "readable_id", "node_type", "title", "summary", "purpose", "status", "position_x", "position_y", "location", "time", "characters", "developer_notes", "cover_url", "condition_expression"]
+NODE_TYPE_LABELS = {
+    "scene": "普通劇情", "choice": "玩家選項", "condition": "條件判定",
+    "battle": "戰鬥／關卡", "minigame": "小遊戲／互動", "cutscene": "過場演出",
+    "junction": "流程匯合", "ending": "結局", "note": "設計備註", "info": "舊版資訊",
+}
+ALLOWED_NODE_TYPES = set(NODE_TYPE_LABELS)
+NON_FLOW_NODE_TYPES = {"note", "info"}
+EDGE_FIELDS = ["id", "source_node_id", "target_node_id", "label", "edge_type", "condition_expression"]
+SCRIPT_FIELDS = ["id", "node_id", "sort_order", "block_type", "speaker", "text", "expression", "command", "background", "sound", "notes"]
+ATTACHMENT_FIELDS = ["id", "node_id", "name", "mime_type", "size", "hash", "created_at"]
+CHAPTER_FIELDS = ["id", "title", "summary", "sort_order", "status"]
+VARIABLE_FIELDS = ["id", "name", "data_type", "initial_value", "description"]
+VARIABLE_EFFECT_FIELDS = ["id", "node_id", "variable_id", "sort_order", "operation", "value", "timing"]
+CHARACTER_FIELDS = ["id", "name", "role", "description", "notes", "status"]
+LOCATION_FIELDS = ["id", "name", "region", "description", "notes", "status"]
+
+
+def row_dict(row: Any, fields: list[str]) -> dict[str, Any]:
+    return {field: getattr(row, field) for field in fields}
+
+
+def graph_data(session: Session, project_id: str | None = None) -> dict[str, Any]:
+    project_id = project_id or ACTIVE_PROJECT_ID
+    project = session.get(Project, project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    chapters = list(session.scalars(select(Chapter).where(Chapter.project_id == project_id).order_by(Chapter.sort_order)))
+    chapter_ids = [chapter.id for chapter in chapters]
+    nodes = list(session.scalars(select(StoryNode).where(StoryNode.chapter_id.in_(chapter_ids)))) if chapter_ids else []
+    node_ids = [node.id for node in nodes]
+    edges = list(session.scalars(select(StoryEdge).where(StoryEdge.source_node_id.in_(node_ids)))) if node_ids else []
+    variables = list(session.scalars(select(Variable).where(Variable.project_id == project_id)))
+    variable_effects = list(session.scalars(select(VariableEffect).where(VariableEffect.node_id.in_(node_ids)).order_by(VariableEffect.node_id, VariableEffect.sort_order))) if node_ids else []
+    return {
+        "project": {"id": project.id, "name": project.name, "description": project.description, "updated_at": project.updated_at},
+        "chapters": [row_dict(item, CHAPTER_FIELDS) for item in chapters],
+        "nodes": [row_dict(item, NODE_FIELDS) for item in nodes],
+        "edges": [row_dict(item, EDGE_FIELDS) for item in edges],
+        "variables": [row_dict(item, VARIABLE_FIELDS) for item in variables],
+        "variable_effects": [row_dict(item, VARIABLE_EFFECT_FIELDS) for item in variable_effects],
+        "characters": [row_dict(item, CHARACTER_FIELDS) for item in session.scalars(select(Character).where(Character.project_id == project_id).order_by(Character.name))],
+        "locations": [row_dict(item, LOCATION_FIELDS) for item in session.scalars(select(Location).where(Location.project_id == project_id).order_by(Location.name))],
+    }
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok", "project": ACTIVE_PROJECT_ID, "schema_revision": ACTIVE_SCHEMA_REVISION}
+
+
+@app.get("/project-assets/{asset_path:path}")
+def project_asset(asset_path: str) -> FileResponse:
+    path = (ASSET_WEB / asset_path).resolve()
+    if ASSET_WEB.resolve() not in path.parents or not path.is_file():
+        raise HTTPException(404, "Asset not found")
+    return FileResponse(path)
+
+
+@app.get("/project-thumbnails/{asset_path:path}")
+def project_thumbnail(asset_path: str) -> FileResponse:
+    path = (ASSET_THUMBS / asset_path).resolve()
+    if ASSET_THUMBS.resolve() not in path.parents or not path.is_file():
+        raise HTTPException(404, "Thumbnail not found")
+    return FileResponse(path)
+
+
+@app.get("/api/project-templates")
+def project_templates() -> list[dict[str, Any]]:
+    return list_project_templates()
+
+
+@app.post("/api/projects/{project_id}/templates")
+def post_project_template(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    name = str(payload.get("name", "")).strip()
+    description = str(payload.get("description", "")).strip()
+    with SessionLocal() as session:
+        graph = graph_data(session, project_id)
+    try:
+        return save_custom_template(graph, name, description)
+    except ValueError as exc:
+        status = 409 if "already exists" in str(exc) else 400
+        raise HTTPException(status, str(exc)) from exc
+
+
+@app.delete("/api/project-templates/{template_id}")
+def delete_project_template(template_id: str) -> dict[str, bool]:
+    if not template_id.startswith("custom-"):
+        raise HTTPException(400, "Built-in templates cannot be deleted")
+    if not delete_custom_template(template_id):
+        raise HTTPException(404, "Template not found")
+    return {"ok": True}
+
+
+@app.get("/api/projects")
+def list_projects() -> list[dict[str, Any]]:
+    result = []
+    for path in project_directories():
+        manifest = manifest_data(path)
+        result.append({
+            "id": manifest.get("project_id"),
+            "name": manifest.get("name", path.stem),
+            "template": manifest.get("template", "sample"),
+            "path": str(path),
+            "active": manifest.get("project_id") == ACTIVE_PROJECT_ID,
+            "last_opened_at": manifest.get("last_opened_at", ""),
+        })
+    return sorted(result, key=lambda item: (not item["active"], item["name"]))
+
+
+@app.post("/api/project-locations/browse")
+def browse_project_location(payload: dict[str, Any]) -> dict[str, str | None]:
+    mode = str(payload.get("mode", "open"))
+    if mode not in {"create", "open"}:
+        raise HTTPException(400, "Unknown folder selection mode")
+    try:
+        selected_path = choose_project_folder(mode, str(payload.get("initial_path", "")))
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {"selected_path": selected_path}
+
+
+@app.post("/api/projects/register")
+def register_project(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        path, manifest = register_project_directory(str(payload.get("path", "")))
+        configure_project(path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(422, f"專案無法開啟：{exc}") from exc
+    return {
+        "id": manifest["project_id"],
+        "name": manifest.get("name", path.stem),
+        "template": manifest.get("template", "custom"),
+        "path": str(path),
+        "active": True,
+        "last_opened_at": manifest.get("last_opened_at", ""),
+    }
+
+
+@app.post("/api/projects")
+def post_project(payload: dict[str, Any]) -> dict[str, Any]:
+    name = str(payload.get("name", "")).strip()
+    template = str(payload.get("template", "blank"))
+    parent_value = str(payload.get("parent_path", "")).strip()
+    if not name or len(name) > 80:
+        raise HTTPException(400, "Project name must be 1-80 characters")
+    parent = Path(parent_value).expanduser().resolve() if parent_value else PROJECTS_ROOT.resolve()
+    if not parent.is_dir():
+        raise HTTPException(400, "指定的儲存位置不存在或不是資料夾")
+    try:
+        path, project_id = create_project(parent, name, template)
+        if parent != PROJECTS_ROOT.resolve():
+            register_project_directory(str(path))
+    except (ValueError, OSError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    configure_project(path)
+    return {"id": project_id, "name": name, "template": template, "path": str(path), "active": True}
+
+
+@app.post("/api/projects/{project_id}/open")
+def open_project(project_id: str) -> dict[str, Any]:
+    for path in project_directories():
+        manifest = manifest_data(path)
+        if manifest.get("project_id") == project_id:
+            manifest["last_opened_at"] = datetime.now().astimezone().isoformat()
+            (path / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+            configure_project(path)
+            return {"id": project_id, "name": manifest.get("name", path.stem), "active": True}
+    raise HTTPException(404, "Project not found")
+
+
+@app.get("/api/projects/{project_id}/graph")
+def get_graph(project_id: str) -> dict[str, Any]:
+    with SessionLocal() as session:
+        return graph_data(session, project_id)
+
+
+def require_project(session: Session, project_id: str) -> None:
+    if not session.get(Project, project_id):
+        raise HTTPException(404, "Project not found")
+
+
+def search_excerpt(value: str, query: str, limit: int = 96) -> str:
+    compact = re.sub(r"\s+", " ", value or "").strip()
+    if not compact:
+        return ""
+    index = compact.casefold().find(query.casefold())
+    if index < 0:
+        return compact[:limit] + ("…" if len(compact) > limit else "")
+    start = max(0, index - 28)
+    end = min(len(compact), index + len(query) + 58)
+    return ("…" if start else "") + compact[start:end] + ("…" if end < len(compact) else "")
+
+
+@app.get("/api/projects/{project_id}/search")
+def search_project(project_id: str, q: str = "", limit: int = 60) -> dict[str, Any]:
+    query = q.strip()
+    if not query:
+        return {"query": "", "results": []}
+    capped_limit = max(1, min(limit, 100))
+    needle = query.casefold()
+    with SessionLocal() as session:
+        require_project(session, project_id)
+        chapters = list(session.scalars(select(Chapter).where(Chapter.project_id == project_id)))
+        chapter_ids = [item.id for item in chapters]
+        nodes = list(session.scalars(select(StoryNode).where(StoryNode.chapter_id.in_(chapter_ids)))) if chapter_ids else []
+        node_ids = [item.id for item in nodes]
+        documents = {item.node_id: item for item in session.scalars(select(NodeDocument).where(NodeDocument.node_id.in_(node_ids)))} if node_ids else {}
+        scripts_by_node: dict[str, list[ScriptBlock]] = {}
+        if node_ids:
+            for block in session.scalars(select(ScriptBlock).where(ScriptBlock.node_id.in_(node_ids)).order_by(ScriptBlock.sort_order)):
+                scripts_by_node.setdefault(block.node_id, []).append(block)
+        results: list[dict[str, Any]] = []
+
+        for node in nodes:
+            metadata = " ".join(str(getattr(node, field) or "") for field in ("readable_id", "title", "summary", "purpose", "location", "time", "characters", "developer_notes", "condition_expression"))
+            document_text = documents.get(node.id).plain_text if node.id in documents else ""
+            script_text = " ".join(" ".join(str(getattr(block, field) or "") for field in ("speaker", "text", "expression", "command", "background", "sound", "notes")) for block in scripts_by_node.get(node.id, []))
+            matched_kind = "node" if needle in metadata.casefold() else "document" if needle in document_text.casefold() else "script" if needle in script_text.casefold() else ""
+            if matched_kind:
+                source = metadata if matched_kind == "node" else document_text if matched_kind == "document" else script_text
+                results.append({
+                    "id": f"{matched_kind}:{node.id}", "kind": matched_kind, "node_id": node.id,
+                    "title": f"{node.readable_id}　{node.title}",
+                    "subtitle": {"node": "節點資料", "document": "劇情正文", "script": "開發腳本"}[matched_kind],
+                    "excerpt": search_excerpt(source, query),
+                })
+
+        reference_sets = [
+            ("character", session.scalars(select(Character).where(Character.project_id == project_id)), ("name", "role", "description", "notes")),
+            ("location", session.scalars(select(Location).where(Location.project_id == project_id)), ("name", "region", "description", "notes")),
+            ("variable", session.scalars(select(Variable).where(Variable.project_id == project_id)), ("name", "data_type", "initial_value", "description")),
+        ]
+        kind_labels = {"character": "角色", "location": "地點", "variable": "變數"}
+        for kind, rows, fields in reference_sets:
+            for item in rows:
+                value = " ".join(str(getattr(item, field) or "") for field in fields)
+                if needle in value.casefold():
+                    results.append({"id": item.id, "kind": kind, "title": item.name, "subtitle": kind_labels[kind], "excerpt": search_excerpt(value, query)})
+
+        usages_by_asset: dict[str, list[AssetUsage]] = {}
+        for usage in session.scalars(select(AssetUsage)):
+            usages_by_asset.setdefault(usage.asset_id, []).append(usage)
+        for asset in session.scalars(select(Asset).where(Asset.project_id == project_id).order_by(Asset.name)):
+            usages = usages_by_asset.get(asset.id, [])
+            value = " ".join([asset.name, asset.kind, asset.status, *(usage.caption for usage in usages)])
+            if needle in value.casefold():
+                node_id = next((usage.entity_id for usage in usages if usage.entity_id in node_ids), None)
+                results.append({
+                    "id": asset.id, "kind": "asset", "node_id": node_id, "title": asset.name,
+                    "subtitle": f"素材 · {asset.width}×{asset.height}", "excerpt": search_excerpt(value, query),
+                    "thumbnail_url": f"/project-thumbnails/{Path(asset.thumbnail_path).name}",
+                })
+
+        for attachment in session.scalars(select(Attachment).where(Attachment.node_id.in_(node_ids))) if node_ids else []:
+            if needle in attachment.name.casefold():
+                results.append({"id": attachment.id, "kind": "attachment", "node_id": attachment.node_id, "title": attachment.name, "subtitle": "附件", "excerpt": attachment.mime_type})
+
+        priority = {"node": 0, "document": 1, "script": 2, "character": 3, "location": 4, "variable": 5, "asset": 6, "attachment": 7}
+        results.sort(key=lambda item: (priority.get(item["kind"], 99), item["title"].casefold()))
+        return {"query": query, "results": results[:capped_limit]}
+
+
+def unique_name(session: Session, model: type, project_id: str, name: str, entity_id: str = "") -> None:
+    existing = session.scalar(select(model).where(model.project_id == project_id, model.name == name, model.id != entity_id))
+    if existing:
+        raise HTTPException(409, "Name already exists")
+
+
+@app.post("/api/projects/{project_id}/chapters")
+def post_chapter(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        require_project(session, project_id)
+        title = str(payload.get("title", "")).strip()
+        if not title:
+            raise HTTPException(400, "Chapter title is required")
+        last_order = max(session.scalars(select(Chapter.sort_order).where(Chapter.project_id == project_id)).all(), default=-1)
+        chapter = Chapter(id=str(payload.get("id") or f"chapter-{uuid.uuid4()}"), project_id=project_id, title=title,
+                          summary=str(payload.get("summary", "")), sort_order=int(payload.get("sort_order", last_order + 1)),
+                          status=str(payload.get("status", "draft")))
+        session.add(chapter)
+    return row_dict(chapter, CHAPTER_FIELDS)
+
+
+@app.patch("/api/chapters/{chapter_id}")
+def patch_chapter(chapter_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        chapter = session.get(Chapter, chapter_id)
+        if not chapter:
+            raise HTTPException(404, "Chapter not found")
+        for field in ("title", "summary", "sort_order", "status"):
+            if field in payload:
+                setattr(chapter, field, payload[field])
+        if not chapter.title.strip():
+            raise HTTPException(400, "Chapter title is required")
+    return row_dict(chapter, CHAPTER_FIELDS)
+
+
+@app.delete("/api/chapters/{chapter_id}")
+def delete_chapter(chapter_id: str) -> dict[str, bool]:
+    with SessionLocal.begin() as session:
+        chapter = session.get(Chapter, chapter_id)
+        if not chapter:
+            raise HTTPException(404, "Chapter not found")
+        if session.scalar(select(StoryNode.id).where(StoryNode.chapter_id == chapter_id).limit(1)):
+            raise HTTPException(409, "Chapter still contains nodes")
+        session.delete(chapter)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/variables")
+def post_variable(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        require_project(session, project_id)
+        name = str(payload.get("name", "")).strip()
+        if not name:
+            raise HTTPException(400, "Variable name is required")
+        unique_name(session, Variable, project_id, name)
+        data_type = str(payload.get("data_type", "boolean"))
+        initial_value = str(payload.get("initial_value", {"boolean": "false", "integer": "0", "string": ""}.get(data_type, "")))
+        validate_variable_value(data_type, initial_value, "initial value")
+        item = Variable(id=str(payload.get("id") or f"var-{uuid.uuid4()}"), project_id=project_id, name=name,
+                        data_type=data_type, initial_value=initial_value,
+                        description=str(payload.get("description", "")))
+        session.add(item)
+    return row_dict(item, VARIABLE_FIELDS)
+
+
+@app.patch("/api/variables/{item_id}")
+def patch_variable(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        item = session.get(Variable, item_id)
+        if not item:
+            raise HTTPException(404, "Variable not found")
+        if "name" in payload:
+            name = str(payload["name"]).strip()
+            if not name:
+                raise HTTPException(400, "Variable name is required")
+            unique_name(session, Variable, item.project_id, name, item.id)
+            item.name = name
+        data_type = str(payload.get("data_type", item.data_type))
+        initial_value = str(payload.get("initial_value", item.initial_value))
+        validate_variable_value(data_type, initial_value, "initial value")
+        for effect in session.scalars(select(VariableEffect).where(VariableEffect.variable_id == item.id)):
+            validate_effect_values(data_type, effect.operation, effect.value)
+        item.data_type = data_type
+        item.initial_value = initial_value
+        if "description" in payload:
+            item.description = str(payload["description"])
+    return row_dict(item, VARIABLE_FIELDS)
+
+
+@app.delete("/api/variables/{item_id}")
+def delete_variable(item_id: str) -> dict[str, bool]:
+    with SessionLocal.begin() as session:
+        item = session.get(Variable, item_id)
+        if not item:
+            raise HTTPException(404, "Variable not found")
+        if session.scalar(select(VariableEffect.id).where(VariableEffect.variable_id == item_id).limit(1)):
+            raise HTTPException(409, "Variable is used by one or more node effects")
+        session.delete(item)
+    return {"ok": True}
+
+
+VARIABLE_OPERATIONS = {
+    "boolean": {"set", "toggle"},
+    "integer": {"set", "add", "subtract"},
+    "string": {"set"},
+}
+
+
+def validate_variable_value(data_type: str, value: str, label: str) -> None:
+    if data_type not in VARIABLE_OPERATIONS:
+        raise HTTPException(400, f"Unsupported variable type: {data_type}")
+    if data_type == "boolean" and value.lower() not in {"true", "false"}:
+        raise HTTPException(400, f"Boolean {label} must be true or false")
+    if data_type == "integer":
+        try:
+            int(value)
+        except ValueError as exc:
+            raise HTTPException(400, f"Integer {label} must be a whole number") from exc
+
+
+def validate_effect_values(data_type: str, operation: str, value: str) -> None:
+    if operation not in VARIABLE_OPERATIONS.get(data_type, set()):
+        raise HTTPException(400, f"Operation {operation} is not valid for {data_type} variables")
+    if operation != "toggle":
+        validate_variable_value(data_type, value, "effect value")
+
+
+@app.get("/api/nodes/{node_id}/variable-effects")
+def get_variable_effects(node_id: str) -> list[dict[str, Any]]:
+    with SessionLocal() as session:
+        if not session.get(StoryNode, node_id):
+            raise HTTPException(404, "Node not found")
+        effects = session.scalars(select(VariableEffect).where(VariableEffect.node_id == node_id).order_by(VariableEffect.sort_order))
+        return [row_dict(effect, VARIABLE_EFFECT_FIELDS) for effect in effects]
+
+
+@app.put("/api/nodes/{node_id}/variable-effects")
+def put_variable_effects(node_id: str, payload: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    with SessionLocal.begin() as session:
+        node = session.get(StoryNode, node_id)
+        if not node:
+            raise HTTPException(404, "Node not found")
+        chapter = session.get(Chapter, node.chapter_id)
+        if not chapter:
+            raise HTTPException(400, "Node chapter is missing")
+        prepared: list[VariableEffect] = []
+        effect_ids: set[str] = set()
+        for index, item in enumerate(payload):
+            variable = session.get(Variable, str(item.get("variable_id", "")))
+            if not variable or variable.project_id != chapter.project_id:
+                raise HTTPException(400, "Variable effect references an invalid project variable")
+            timing = str(item.get("timing", "exit"))
+            if timing not in {"enter", "exit"}:
+                raise HTTPException(400, "Variable effect timing must be enter or exit")
+            operation = str(item.get("operation", "set"))
+            value = "" if operation == "toggle" else str(item.get("value", ""))
+            validate_effect_values(variable.data_type, operation, value)
+            effect_id = str(item.get("id") or f"effect-{uuid.uuid4()}")
+            if effect_id in effect_ids:
+                raise HTTPException(400, "Variable effect IDs must be unique")
+            effect_ids.add(effect_id)
+            prepared.append(VariableEffect(
+                id=effect_id, node_id=node_id, variable_id=variable.id, sort_order=index + 1,
+                operation=operation, value=value, timing=timing,
+            ))
+        for effect in session.scalars(select(VariableEffect).where(VariableEffect.node_id == node_id)):
+            session.delete(effect)
+        session.flush()
+        session.add_all(prepared)
+    return [row_dict(effect, VARIABLE_EFFECT_FIELDS) for effect in prepared]
+
+
+def create_reference(project_id: str, payload: dict[str, Any], model: type, fields: list[str], prefix: str) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        require_project(session, project_id)
+        name = str(payload.get("name", "")).strip()
+        if not name:
+            raise HTTPException(400, "Name is required")
+        unique_name(session, model, project_id, name)
+        values = {field: str(payload.get(field, "")) for field in fields if field not in ("id", "name")}
+        values["status"] = values.get("status") or "draft"
+        item = model(id=str(payload.get("id") or f"{prefix}-{uuid.uuid4()}"), project_id=project_id, name=name, **values)
+        session.add(item)
+    return row_dict(item, fields)
+
+
+def update_reference(item_id: str, payload: dict[str, Any], model: type, fields: list[str]) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        item = session.get(model, item_id)
+        if not item:
+            raise HTTPException(404, "Item not found")
+        if "name" in payload:
+            name = str(payload["name"]).strip()
+            if not name:
+                raise HTTPException(400, "Name is required")
+            unique_name(session, model, item.project_id, name, item.id)
+            item.name = name
+        for field in fields:
+            if field not in ("id", "name") and field in payload:
+                setattr(item, field, str(payload[field]))
+    return row_dict(item, fields)
+
+
+def remove_reference(item_id: str, model: type) -> dict[str, bool]:
+    with SessionLocal.begin() as session:
+        item = session.get(model, item_id)
+        if not item:
+            raise HTTPException(404, "Item not found")
+        session.delete(item)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/characters")
+def post_character(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return create_reference(project_id, payload, Character, CHARACTER_FIELDS, "character")
+
+
+@app.patch("/api/characters/{item_id}")
+def patch_character(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return update_reference(item_id, payload, Character, CHARACTER_FIELDS)
+
+
+@app.delete("/api/characters/{item_id}")
+def delete_character(item_id: str) -> dict[str, bool]:
+    return remove_reference(item_id, Character)
+
+
+@app.post("/api/projects/{project_id}/locations")
+def post_location(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return create_reference(project_id, payload, Location, LOCATION_FIELDS, "location")
+
+
+@app.patch("/api/locations/{item_id}")
+def patch_location(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return update_reference(item_id, payload, Location, LOCATION_FIELDS)
+
+
+@app.delete("/api/locations/{item_id}")
+def delete_location(item_id: str) -> dict[str, bool]:
+    return remove_reference(item_id, Location)
+
+
+@app.post("/api/projects/{project_id}/nodes")
+def post_node(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        if not session.get(Chapter, payload.get("chapter_id")):
+            raise HTTPException(400, "Invalid chapter")
+        if payload.get("node_type", "scene") not in ALLOWED_NODE_TYPES:
+            raise HTTPException(400, "Invalid node type")
+        values = {field: payload.get(field) for field in NODE_FIELDS if field in payload}
+        node = StoryNode(**values)
+        session.add(node)
+    return row_dict(node, NODE_FIELDS)
+
+
+@app.post("/api/nodes/{node_id}/duplicate")
+def duplicate_node(node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        source = session.get(StoryNode, node_id)
+        if not source:
+            raise HTTPException(404, "Node not found")
+
+        values = {field: getattr(source, field) for field in NODE_FIELDS if field != "id"}
+        values.update({
+            "id": str(payload.get("id") or f"node-{uuid.uuid4()}"),
+            "readable_id": str(payload.get("readable_id") or f"{source.readable_id}_COPY"),
+            "title": str(payload.get("title") or f"{source.title} 副本"),
+            "position_x": int(payload.get("position_x", source.position_x + 36)),
+            "position_y": int(payload.get("position_y", source.position_y + 36)),
+        })
+        duplicate = StoryNode(**values)
+        session.add(duplicate)
+
+        document = session.get(NodeDocument, node_id)
+        if document:
+            session.add(NodeDocument(
+                node_id=duplicate.id,
+                tiptap_json=document.tiptap_json,
+                plain_text=document.plain_text,
+                updated_at=now_iso(),
+            ))
+
+        blocks = session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node_id).order_by(ScriptBlock.sort_order)).all()
+        for block in blocks:
+            block_values = {field: getattr(block, field) for field in SCRIPT_FIELDS if field not in ("id", "node_id")}
+            session.add(ScriptBlock(id=f"script-{uuid.uuid4()}", node_id=duplicate.id, **block_values))
+
+        effects = session.scalars(select(VariableEffect).where(VariableEffect.node_id == node_id).order_by(VariableEffect.sort_order)).all()
+        for effect in effects:
+            effect_values = {field: getattr(effect, field) for field in VARIABLE_EFFECT_FIELDS if field not in ("id", "node_id")}
+            session.add(VariableEffect(id=f"effect-{uuid.uuid4()}", node_id=duplicate.id, **effect_values))
+
+        usages = session.scalars(select(AssetUsage).where(AssetUsage.entity_id == node_id)).all()
+        for usage in usages:
+            session.add(AssetUsage(
+                id=f"usage-{uuid.uuid4()}",
+                asset_id=usage.asset_id,
+                entity_type=usage.entity_type,
+                entity_id=duplicate.id,
+                usage_role=usage.usage_role,
+                caption=usage.caption,
+            ))
+
+    return row_dict(duplicate, NODE_FIELDS)
+
+
+@app.patch("/api/nodes/{node_id}")
+def patch_node(node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        node = session.get(StoryNode, node_id)
+        if not node:
+            raise HTTPException(404, "Node not found")
+        if "node_type" in payload and payload["node_type"] not in ALLOWED_NODE_TYPES:
+            raise HTTPException(400, "Invalid node type")
+        for field in NODE_FIELDS:
+            if field != "id" and field in payload:
+                setattr(node, field, payload[field] if payload[field] is not None else "")
+        project = session.scalar(select(Project).join(Chapter, Project.id == Chapter.project_id).where(Chapter.id == node.chapter_id))
+        if project:
+            project.updated_at = now_iso()
+    return row_dict(node, NODE_FIELDS)
+
+
+@app.delete("/api/nodes/{node_id}")
+def delete_node(node_id: str) -> dict[str, bool]:
+    with SessionLocal.begin() as session:
+        node = session.get(StoryNode, node_id)
+        if not node:
+            raise HTTPException(404, "Node not found")
+        for model in (StoryEdge,):
+            for edge in session.scalars(select(model).where((model.source_node_id == node_id) | (model.target_node_id == node_id))):
+                session.delete(edge)
+        for block in session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node_id)):
+            session.delete(block)
+        for effect in session.scalars(select(VariableEffect).where(VariableEffect.node_id == node_id)):
+            session.delete(effect)
+        document = session.get(NodeDocument, node_id)
+        if document:
+            session.delete(document)
+        for usage in session.scalars(select(AssetUsage).where(AssetUsage.entity_type == "story_node", AssetUsage.entity_id == node_id)):
+            session.delete(usage)
+        for attachment in session.scalars(select(Attachment).where(Attachment.node_id == node_id)):
+            path = PROJECT_DIR / attachment.relative_path
+            if path.is_file():
+                path.unlink()
+            session.delete(attachment)
+        session.delete(node)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/edges")
+def post_edge(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    if payload.get("source_node_id") == payload.get("target_node_id"):
+        raise HTTPException(400, "Self connections are not allowed")
+    with SessionLocal.begin() as session:
+        if not session.get(StoryNode, payload.get("source_node_id")) or not session.get(StoryNode, payload.get("target_node_id")):
+            raise HTTPException(400, "Invalid node")
+        values = {field: payload.get(field, "") for field in EDGE_FIELDS}
+        edge = StoryEdge(**values)
+        session.add(edge)
+    return row_dict(edge, EDGE_FIELDS)
+
+
+@app.patch("/api/edges/{edge_id}")
+def patch_edge(edge_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        edge = session.get(StoryEdge, edge_id)
+        if not edge:
+            raise HTTPException(404, "Edge not found")
+        for field in ("label", "edge_type", "condition_expression"):
+            if field in payload:
+                setattr(edge, field, str(payload[field] or ""))
+    return row_dict(edge, EDGE_FIELDS)
+
+
+@app.delete("/api/edges/{edge_id}")
+def delete_edge(edge_id: str) -> dict[str, bool]:
+    with SessionLocal.begin() as session:
+        edge = session.get(StoryEdge, edge_id)
+        if not edge:
+            raise HTTPException(404, "Edge not found")
+        session.delete(edge)
+    return {"ok": True}
+
+
+@app.get("/api/nodes/{node_id}/document")
+def get_document(node_id: str) -> dict[str, Any]:
+    with SessionLocal() as session:
+        if not session.get(StoryNode, node_id):
+            raise HTTPException(404, "Node not found")
+        document = session.get(NodeDocument, node_id)
+        if not document:
+            return {"node_id": node_id, "tiptap_json": {"type": "doc", "content": []}, "plain_text": ""}
+        return {"node_id": node_id, "tiptap_json": json.loads(document.tiptap_json), "plain_text": document.plain_text}
+
+
+@app.put("/api/nodes/{node_id}/document")
+def put_document(node_id: str, payload: dict[str, Any]) -> dict[str, bool]:
+    with SessionLocal.begin() as session:
+        node = session.get(StoryNode, node_id)
+        if not node:
+            raise HTTPException(404, "Node not found")
+        document = session.get(NodeDocument, node_id)
+        if not document:
+            document = NodeDocument(node_id=node_id)
+            session.add(document)
+        tiptap_json = payload.get("tiptap_json", {"type": "doc", "content": []})
+        document.tiptap_json = json.dumps(tiptap_json, ensure_ascii=False)
+        document.plain_text = payload.get("plain_text", "")
+        document.updated_at = now_iso()
+        for usage in session.scalars(select(AssetUsage).where(AssetUsage.entity_type == "story_node", AssetUsage.entity_id == node_id, AssetUsage.usage_role == "body_inline")):
+            session.delete(usage)
+        image_names: set[str] = set()
+        stack = [tiptap_json]
+        while stack:
+            current = stack.pop()
+            if not isinstance(current, dict):
+                continue
+            if current.get("type") == "image":
+                src = str(current.get("attrs", {}).get("src", ""))
+                if src.startswith("/project-assets/"):
+                    image_names.add(Path(src.split("?", 1)[0]).name)
+            stack.extend(current.get("content", []))
+        chapter = session.get(Chapter, node.chapter_id)
+        if chapter and image_names:
+            for asset in session.scalars(select(Asset).where(Asset.project_id == chapter.project_id)):
+                if Path(asset.web_path).name in image_names:
+                    session.add(AssetUsage(id=f"usage-{uuid.uuid4()}", asset_id=asset.id, entity_type="story_node", entity_id=node_id, usage_role="body_inline"))
+    return {"ok": True}
+
+
+@app.get("/api/nodes/{node_id}/script-blocks")
+def get_script_blocks(node_id: str) -> list[dict[str, Any]]:
+    with SessionLocal() as session:
+        blocks = session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node_id).order_by(ScriptBlock.sort_order))
+        return [row_dict(block, SCRIPT_FIELDS) for block in blocks]
+
+
+@app.put("/api/nodes/{node_id}/script-blocks")
+def put_script_blocks(node_id: str, payload: list[dict[str, Any]]) -> dict[str, int]:
+    with SessionLocal.begin() as session:
+        if not session.get(StoryNode, node_id):
+            raise HTTPException(404, "Node not found")
+        for block in session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node_id)):
+            session.delete(block)
+        session.flush()
+        for index, item in enumerate(payload):
+            values = {field: item.get(field, "") for field in SCRIPT_FIELDS}
+            values["node_id"] = node_id
+            values["sort_order"] = index + 1
+            values["id"] = values.get("id") or f"script-{uuid.uuid4()}"
+            session.add(ScriptBlock(**values))
+    return {"count": len(payload)}
+
+
+def use_asset_in_node(session: Session, asset: Asset, entity_id: str, usage_role: str) -> None:
+    node = session.get(StoryNode, entity_id)
+    if not node:
+        raise HTTPException(400, "Invalid node")
+    chapter = session.get(Chapter, node.chapter_id)
+    if not chapter or chapter.project_id != asset.project_id:
+        raise HTTPException(400, "Asset and node belong to different projects")
+    if usage_role == "cover":
+        for old_usage in session.scalars(select(AssetUsage).where(AssetUsage.entity_type == "story_node", AssetUsage.entity_id == entity_id, AssetUsage.usage_role == "cover")):
+            session.delete(old_usage)
+        node.cover_url = f"/project-assets/{Path(asset.web_path).name}"
+    existing = session.scalar(select(AssetUsage).where(AssetUsage.asset_id == asset.id, AssetUsage.entity_type == "story_node", AssetUsage.entity_id == entity_id, AssetUsage.usage_role == usage_role))
+    if not existing:
+        session.add(AssetUsage(id=f"usage-{uuid.uuid4()}", asset_id=asset.id, entity_type="story_node", entity_id=entity_id, usage_role=usage_role))
+
+
+@app.post("/api/projects/{project_id}/assets/import")
+async def import_asset(project_id: str, file: UploadFile = File(...), entity_id: str = Form(""), usage_role: str = Form("cover")) -> dict[str, Any]:
+    data = await file.read()
+    digest = hashlib.sha256(data).hexdigest()
+    with SessionLocal.begin() as session:
+        existing = session.scalar(select(Asset).where(Asset.project_id == project_id, Asset.hash == digest))
+        if existing:
+            if entity_id:
+                use_asset_in_node(session, existing, entity_id, usage_role)
+            return {"id": existing.id, "name": existing.name, "url": f"/project-assets/{Path(existing.web_path).name}", "duplicate": True}
+        asset_id = f"asset-{uuid.uuid4()}"
+        suffix = Path(file.filename or "image.png").suffix.lower() or ".png"
+        original_name = f"{asset_id}{suffix}"
+        original_path = ASSET_ORIGINALS / original_name
+        original_path.write_bytes(data)
+        with Image.open(original_path) as source:
+            image = ImageOps.exif_transpose(source)
+            width, height = image.size
+            web = image.copy()
+            web.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+            web_name = f"{asset_id}.png" if image.mode in ("RGBA", "LA") else f"{asset_id}.jpg"
+            web_path = ASSET_WEB / web_name
+            if web_name.endswith(".jpg"):
+                web.convert("RGB").save(web_path, quality=86, optimize=True)
+            else:
+                web.save(web_path, optimize=True)
+            thumb = image.copy()
+            thumb.thumbnail((320, 320), Image.Resampling.LANCZOS)
+            thumb_name = f"{asset_id}-thumb.png" if thumb.mode in ("RGBA", "LA") else f"{asset_id}-thumb.jpg"
+            thumb_path = ASSET_THUMBS / thumb_name
+            if thumb_name.endswith(".jpg"):
+                thumb.convert("RGB").save(thumb_path, quality=82, optimize=True)
+            else:
+                thumb.save(thumb_path, optimize=True)
+        asset = Asset(id=asset_id, project_id=project_id, kind="scene", name=file.filename or original_name, relative_path=f"assets/originals/{original_name}", web_path=f"assets/web/{web_name}", thumbnail_path=f"assets/thumbnails/{thumb_name}", mime_type=file.content_type or mimetypes.guess_type(original_name)[0] or "application/octet-stream", width=width, height=height, hash=digest, status="draft")
+        session.add(asset)
+        if entity_id:
+            use_asset_in_node(session, asset, entity_id, usage_role)
+    return {"id": asset_id, "name": file.filename, "url": f"/project-assets/{web_name}", "duplicate": False}
+
+
+@app.post("/api/assets/{asset_id}/use")
+def use_asset(asset_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    entity_id = str(payload.get("entity_id", ""))
+    usage_role = str(payload.get("usage_role", "cover"))
+    if usage_role not in {"cover", "body_inline"}:
+        raise HTTPException(400, "Unsupported usage role")
+    with SessionLocal.begin() as session:
+        asset = session.get(Asset, asset_id)
+        if not asset:
+            raise HTTPException(404, "Asset not found")
+        use_asset_in_node(session, asset, entity_id, usage_role)
+        url = f"/project-assets/{Path(asset.web_path).name}"
+    return {"id": asset_id, "url": url, "usage_role": usage_role}
+
+
+@app.get("/api/projects/{project_id}/assets")
+def list_assets(project_id: str) -> list[dict[str, Any]]:
+    with SessionLocal() as session:
+        nodes = {node.id: node for node in session.scalars(select(StoryNode).join(Chapter).where(Chapter.project_id == project_id))}
+        result: list[dict[str, Any]] = []
+        for asset in session.scalars(select(Asset).where(Asset.project_id == project_id).order_by(Asset.name)):
+            usages = list(session.scalars(select(AssetUsage).where(AssetUsage.asset_id == asset.id)))
+            result.append({
+                "id": asset.id,
+                "name": asset.name,
+                "kind": asset.kind,
+                "url": f"/project-assets/{Path(asset.web_path).name}",
+                "thumbnail_url": f"/project-thumbnails/{Path(asset.thumbnail_path).name}",
+                "width": asset.width,
+                "height": asset.height,
+                "status": asset.status,
+                "usages": [{
+                    "entity_id": usage.entity_id,
+                    "usage_role": usage.usage_role,
+                    "label": f"{nodes[usage.entity_id].readable_id} {nodes[usage.entity_id].title}" if usage.entity_id in nodes else usage.entity_id,
+                } for usage in usages],
+            })
+        return result
+
+
+@app.delete("/api/assets/{asset_id}")
+def delete_asset(asset_id: str) -> dict[str, bool]:
+    with SessionLocal.begin() as session:
+        asset = session.get(Asset, asset_id)
+        if not asset:
+            raise HTTPException(404, "Asset not found")
+        if session.scalar(select(AssetUsage.id).where(AssetUsage.asset_id == asset_id).limit(1)):
+            raise HTTPException(409, "Asset is still in use")
+        for relative in (asset.relative_path, asset.web_path, asset.thumbnail_path):
+            path = (PROJECT_DIR / relative).resolve()
+            if PROJECT_DIR.resolve() in path.parents and path.is_file():
+                path.unlink()
+        session.delete(asset)
+    return {"ok": True}
+
+
+@app.post("/api/assets/{asset_id}/replace")
+async def replace_asset(asset_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "Empty file")
+    with SessionLocal.begin() as session:
+        asset = session.get(Asset, asset_id)
+        if not asset:
+            raise HTTPException(404, "Asset not found")
+        try:
+            with Image.open(io.BytesIO(data)) as source:
+                image = ImageOps.exif_transpose(source)
+                asset.width, asset.height = image.size
+                original_path = PROJECT_DIR / asset.relative_path
+                original_path.write_bytes(data)
+                web_path = PROJECT_DIR / asset.web_path
+                web = image.copy()
+                web.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+                if web_path.suffix.lower() in (".jpg", ".jpeg"):
+                    web.convert("RGB").save(web_path, quality=86, optimize=True)
+                else:
+                    web.save(web_path, optimize=True)
+                thumb_path = PROJECT_DIR / asset.thumbnail_path
+                thumb = image.copy()
+                thumb.thumbnail((320, 320), Image.Resampling.LANCZOS)
+                if thumb_path.suffix.lower() in (".jpg", ".jpeg"):
+                    thumb.convert("RGB").save(thumb_path, quality=82, optimize=True)
+                else:
+                    thumb.save(thumb_path, optimize=True)
+        except Exception as exc:
+            raise HTTPException(400, "Replacement must be a readable image") from exc
+        asset.name = file.filename or asset.name
+        asset.mime_type = file.content_type or asset.mime_type
+        asset.hash = hashlib.sha256(data).hexdigest()
+        usages = list(session.scalars(select(AssetUsage).where(AssetUsage.asset_id == asset.id, AssetUsage.entity_type == "story_node")))
+        url = f"/project-assets/{Path(asset.web_path).name}?v={asset.hash[:10]}"
+        for usage in usages:
+            node = session.get(StoryNode, usage.entity_id)
+            if node and usage.usage_role == "cover":
+                node.cover_url = url
+    return {"id": asset.id, "name": asset.name, "url": url, "updated_usages": len(usages)}
+
+
+@app.get("/api/nodes/{node_id}/attachments")
+def list_attachments(node_id: str) -> list[dict[str, Any]]:
+    with SessionLocal() as session:
+        rows = session.scalars(select(Attachment).where(Attachment.node_id == node_id).order_by(Attachment.created_at))
+        return [{**row_dict(item, ATTACHMENT_FIELDS), "download_url": f"/api/attachments/{item.id}/download"} for item in rows]
+
+
+@app.post("/api/nodes/{node_id}/attachments")
+async def upload_attachment(node_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    data = await file.read()
+    if len(data) > 50 * 1024 * 1024:
+        raise HTTPException(413, "Attachment exceeds 50 MB")
+    safe_name = Path(file.filename or "attachment.bin").name
+    attachment_id = f"attachment-{uuid.uuid4()}"
+    stored_name = f"{attachment_id}-{safe_name}"
+    path = ATTACHMENTS / stored_name
+    with SessionLocal.begin() as session:
+        if not session.get(StoryNode, node_id):
+            raise HTTPException(404, "Node not found")
+        path.write_bytes(data)
+        item = Attachment(
+            id=attachment_id,
+            node_id=node_id,
+            name=safe_name,
+            relative_path=f"attachments/{stored_name}",
+            mime_type=file.content_type or mimetypes.guess_type(safe_name)[0] or "application/octet-stream",
+            size=len(data),
+            hash=hashlib.sha256(data).hexdigest(),
+        )
+        session.add(item)
+    return {**row_dict(item, ATTACHMENT_FIELDS), "download_url": f"/api/attachments/{item.id}/download"}
+
+
+@app.get("/api/attachments/{attachment_id}/download")
+def download_attachment(attachment_id: str) -> FileResponse:
+    with SessionLocal() as session:
+        item = session.get(Attachment, attachment_id)
+        if not item:
+            raise HTTPException(404, "Attachment not found")
+        path = (PROJECT_DIR / item.relative_path).resolve()
+        if PROJECT_DIR.resolve() not in path.parents or not path.is_file():
+            raise HTTPException(404, "Attachment file missing")
+        return FileResponse(path, media_type=item.mime_type, filename=item.name)
+
+
+@app.delete("/api/attachments/{attachment_id}")
+def delete_attachment(attachment_id: str) -> dict[str, bool]:
+    with SessionLocal.begin() as session:
+        item = session.get(Attachment, attachment_id)
+        if not item:
+            raise HTTPException(404, "Attachment not found")
+        path = PROJECT_DIR / item.relative_path
+        if path.is_file():
+            path.unlink()
+        session.delete(item)
+    return {"ok": True}
+
+
+def project_issues(data: dict[str, Any]) -> list[dict[str, str]]:
+    nodes = data["nodes"]
+    edges = data["edges"]
+    node_ids = {node["id"] for node in nodes}
+    incoming = {node_id: 0 for node_id in node_ids}
+    outgoing: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
+    issues: list[dict[str, str]] = []
+    for edge in edges:
+        source, target = edge["source_node_id"], edge["target_node_id"]
+        if source not in node_ids or target not in node_ids:
+            issues.append({"code": "失效跳轉", "severity": "error", "entity_id": source if source in node_ids else target, "message": f"連線 {edge['id']} 指向不存在的節點。"})
+            continue
+        outgoing[source].append(target)
+        incoming[target] += 1
+    formal_nodes = [node for node in nodes if node["node_type"] not in NON_FLOW_NODE_TYPES]
+    starts = [node["id"] for node in formal_nodes if node["readable_id"] == "SC001"] or ([formal_nodes[0]["id"]] if formal_nodes else [])
+    for node in nodes:
+        if node["node_type"] not in ALLOWED_NODE_TYPES:
+            issues.append({"code": "未知節點類型", "severity": "error", "entity_id": node["id"], "message": f"{node['readable_id']} 使用不支援的節點類型「{node['node_type']}」。"})
+        if incoming[node["id"]] == 0 and node["id"] not in starts and node["node_type"] not in NON_FLOW_NODE_TYPES:
+            issues.append({"code": "孤立節點", "severity": "warning", "entity_id": node["id"], "message": f"{node['readable_id']} {node['title']} 沒有任何入口。"})
+        if not outgoing[node["id"]] and node["node_type"] not in ({"ending"} | NON_FLOW_NODE_TYPES):
+            issues.append({"code": "死路", "severity": "warning", "entity_id": node["id"], "message": f"{node['readable_id']} {node['title']} 不是結局但沒有出口。"})
+    reachable: set[str] = set()
+    stack = starts[:]
+    while stack:
+        current = stack.pop()
+        if current in reachable:
+            continue
+        reachable.add(current)
+        stack.extend(outgoing.get(current, []))
+    for node in nodes:
+        if node["node_type"] == "ending" and node["id"] not in reachable:
+            issues.append({"code": "不可達結局", "severity": "error", "entity_id": node["id"], "message": f"從起始節點無法到達 {node['readable_id']}。"})
+    known_variables = {variable["name"]: variable for variable in data["variables"]}
+    referenced_variables: set[str] = set()
+    expressions = [(edge.get("source_node_id"), edge.get("condition_expression", "")) for edge in edges]
+    expressions += [(node["id"], node.get("condition_expression", "")) for node in nodes]
+    for entity_id, expression in expressions:
+        for name in re.findall(r"[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_\u4e00-\u9fff]*", expression):
+            if name.lower() in {"true", "false", "and", "or", "not"}:
+                continue
+            if name not in known_variables:
+                issues.append({"code": "未定義變數", "severity": "warning", "entity_id": entity_id, "message": f"條件引用了尚未定義的變數「{name}」。"})
+            else:
+                referenced_variables.add(name)
+    changed_variable_ids = {effect["variable_id"] for effect in data.get("variable_effects", [])}
+    for name in sorted(referenced_variables):
+        variable = known_variables[name]
+        if variable["id"] not in changed_variable_ids:
+            issues.append({
+                "code": "變數未被修改", "severity": "info", "entity_id": variable["id"],
+                "message": f"條件使用了「{name}」，但目前沒有任何節點修改它；流程只會使用初始值。",
+            })
+    visiting: set[str] = set()
+    visited: set[str] = set()
+    cycle_nodes: set[str] = set()
+    def visit(node_id: str) -> None:
+        if node_id in visiting:
+            cycle_nodes.add(node_id)
+            return
+        if node_id in visited:
+            return
+        visiting.add(node_id)
+        for target in outgoing.get(node_id, []):
+            visit(target)
+        visiting.remove(node_id)
+        visited.add(node_id)
+    for node_id in node_ids:
+        visit(node_id)
+    for node_id in cycle_nodes:
+        issues.append({"code": "循環", "severity": "info", "entity_id": node_id, "message": "此路線包含循環，發布前請確認是刻意設計。"})
+    seen: set[str] = set()
+    for node in nodes:
+        if node["readable_id"] in seen:
+            issues.append({"code": "編號重複", "severity": "error", "entity_id": node["id"], "message": f"節點編號 {node['readable_id']} 重複。"})
+        seen.add(node["readable_id"])
+    unique: list[dict[str, str]] = []
+    keys: set[tuple[str, str, str]] = set()
+    for issue in issues:
+        key = (issue["code"], issue.get("entity_id", ""), issue["message"])
+        if key not in keys:
+            keys.add(key)
+            unique.append(issue)
+    return unique
+
+
+@app.post("/api/projects/{project_id}/validate")
+def validate(project_id: str) -> list[dict[str, str]]:
+    with SessionLocal() as session:
+        return project_issues(graph_data(session, project_id))
+
+
+def file_data_uri(url: str) -> str:
+    if not url:
+        return ""
+    if url.startswith("/assets/"):
+        path = FRONTEND_ASSETS / Path(url.split("?", 1)[0]).name
+    elif url.startswith("/project-assets/"):
+        path = ASSET_WEB / Path(url.split("?", 1)[0]).name
+    else:
+        return url
+    if not path.exists():
+        return ""
+    mime = mimetypes.guess_type(path.name)[0] or "image/png"
+    return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode()}"
+
+
+def figma_publish_payload(session: Session, project_id: str) -> dict[str, Any]:
+    graph = graph_data(session, project_id)
+    chapter_titles = {chapter["id"]: chapter["title"] for chapter in graph["chapters"]}
+    published_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    for node in graph["nodes"]:
+        cover_data_url = file_data_uri(str(node.pop("cover_url", "")))
+        node["cover_data_url"] = cover_data_url if cover_data_url.startswith("data:image/") else ""
+        node["chapter_title"] = chapter_titles.get(node["chapter_id"], "")
+        document = session.get(NodeDocument, node["id"])
+        document_text = re.sub(r"\s+", " ", document.plain_text if document else "").strip()
+        node["document_excerpt"] = document_text[:180] + ("…" if len(document_text) > 180 else "")
+    payload: dict[str, Any] = {
+        "format": "arcadv-figma-publish",
+        "version": 1,
+        "published_at": published_at,
+        "project": graph["project"],
+        "chapters": graph["chapters"],
+        "nodes": graph["nodes"],
+        "edges": graph["edges"],
+        "variables": graph["variables"],
+        "variable_effects": graph["variable_effects"],
+        "canvas": {"node_width": 260, "node_height": 180, "padding": 120},
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    payload["revision"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return payload
+
+
+@app.post("/api/projects/{project_id}/publishes/figma")
+def publish_to_figma(project_id: str) -> dict[str, Any]:
+    with SessionLocal() as session:
+        payload = figma_publish_payload(session, project_id)
+    temporary = FIGMA_LATEST_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    temporary.replace(FIGMA_LATEST_FILE)
+    return {
+        "project_name": payload["project"]["name"],
+        "published_at": payload["published_at"],
+        "revision": payload["revision"],
+        "node_count": len(payload["nodes"]),
+        "edge_count": len(payload["edges"]),
+        "receiver_endpoint": "/api/figma/publish/latest",
+        "figma_url": "https://www.figma.com/files/drafts",
+    }
+
+
+@app.get("/api/figma/publish/latest")
+def get_latest_figma_publish() -> dict[str, Any]:
+    if not FIGMA_LATEST_FILE.is_file():
+        raise HTTPException(404, "尚未從敘事工坊發佈任何 Figma 快照")
+    try:
+        payload = json.loads(FIGMA_LATEST_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(500, "Figma 發佈快照已損壞，請重新發佈") from exc
+    if payload.get("format") != "arcadv-figma-publish" or payload.get("version") != 1:
+        raise HTTPException(409, "Figma 發佈格式不相容，請重新發佈")
+    return payload
+
+
+def tiptap_html(node: Any) -> str:
+    if not isinstance(node, dict):
+        return ""
+    node_type = node.get("type", "")
+    if node_type == "text":
+        value = html.escape(str(node.get("text", "")))
+        for mark in node.get("marks", []):
+            mark_type = mark.get("type")
+            if mark_type == "bold": value = f"<strong>{value}</strong>"
+            elif mark_type == "italic": value = f"<em>{value}</em>"
+            elif mark_type == "underline": value = f"<u>{value}</u>"
+            elif mark_type == "link": value = f'<a href="{html.escape(str(mark.get("attrs", {}).get("href", "")))}">{value}</a>'
+        return value
+    children = "".join(tiptap_html(child) for child in node.get("content", []))
+    if node_type == "doc": return children
+    if node_type == "paragraph": return f"<p>{children or '<br>'}</p>"
+    if node_type == "heading": return f"<h{int(node.get('attrs', {}).get('level', 2))}>{children}</h{int(node.get('attrs', {}).get('level', 2))}>"
+    if node_type == "table": return f"<table>{children}</table>"
+    if node_type == "tableRow": return f"<tr>{children}</tr>"
+    if node_type == "tableHeader": return f"<th>{children}</th>"
+    if node_type == "tableCell": return f"<td>{children}</td>"
+    if node_type == "bulletList": return f"<ul>{children}</ul>"
+    if node_type == "orderedList": return f"<ol>{children}</ol>"
+    if node_type == "listItem": return f"<li>{children}</li>"
+    if node_type == "blockquote": return f"<blockquote>{children}</blockquote>"
+    if node_type == "hardBreak": return "<br>"
+    if node_type == "image":
+        attrs = node.get("attrs", {})
+        src = file_data_uri(str(attrs.get("src", "")))
+        alt = html.escape(str(attrs.get("alt", "")))
+        return f'<figure><img src="{src}" alt="{alt}">{f"<figcaption>{alt}</figcaption>" if alt else ""}</figure>'
+    return children
+
+
+def export_payload(session: Session, project_id: str) -> dict[str, Any]:
+    data = graph_data(session, project_id)
+    variable_by_id = {item["id"]: item for item in data["variables"]}
+    effects_by_node: dict[str, list[dict[str, Any]]] = {}
+    for effect in data["variable_effects"]:
+        variable = variable_by_id.get(effect["variable_id"], {})
+        effects_by_node.setdefault(effect["node_id"], []).append({
+            **effect,
+            "variable_name": variable.get("name", "未知變數"),
+            "variable_type": variable.get("data_type", ""),
+        })
+    for node in data["nodes"]:
+        node["type_label"] = NODE_TYPE_LABELS.get(node["node_type"], node["node_type"])
+        node["cover_url"] = file_data_uri(node.get("cover_url", ""))
+        document = session.get(NodeDocument, node["id"])
+        node["document"] = document.plain_text if document else ""
+        node["document_html"] = tiptap_html(json.loads(document.tiptap_json)) if document else ""
+        blocks = session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node["id"]).order_by(ScriptBlock.sort_order))
+        node["scripts"] = [row_dict(block, SCRIPT_FIELDS) for block in blocks]
+        node["variable_effects"] = effects_by_node.get(node["id"], [])
+        node["attachments"] = []
+        for attachment in session.scalars(select(Attachment).where(Attachment.node_id == node["id"]).order_by(Attachment.created_at)):
+            path = PROJECT_DIR / attachment.relative_path
+            if path.is_file():
+                node["attachments"].append({
+                    "name": attachment.name,
+                    "size": attachment.size,
+                    "data_url": f"data:{attachment.mime_type};base64,{base64.b64encode(path.read_bytes()).decode()}",
+                })
+    data["exported_at"] = datetime.now().isoformat(timespec="minutes")
+    return data
+
+
+def offline_html(data: dict[str, Any]) -> str:
+    encoded = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    title = html.escape(data["project"]["name"])
+    return f'''<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}｜劇情開發版</title><style>
+*{{box-sizing:border-box}}body{{margin:0;font-family:system-ui,"Microsoft JhengHei",sans-serif;color:#172033;background:#f4f7fb}}header{{height:64px;background:#fff;border-bottom:1px solid #dbe3ec;display:flex;align-items:center;padding:0 24px;gap:14px;position:sticky;top:0;z-index:3}}header strong{{font-size:18px}}header span{{color:#657286;font-size:12px}}header input{{margin-left:auto;width:280px;border:1px solid #d8e1eb;border-radius:7px;padding:9px 12px}}main{{display:grid;grid-template-columns:270px 1fr;min-height:calc(100vh - 64px)}}aside{{background:#fff;border-right:1px solid #dbe3ec;padding:16px;position:sticky;top:64px;height:calc(100vh - 64px);overflow:auto}}aside h2{{font-size:12px;margin:0 0 12px;color:#64748b}}.node-link{{width:100%;text-align:left;border:0;background:none;padding:8px;border-radius:5px;cursor:pointer;font-size:12px;display:flex;gap:8px}}.node-link:hover,.node-link.active{{background:#eaf3ff;color:#176fe5}}.node-link b{{width:48px}}section{{padding:32px 5vw 80px;max-width:1100px}}.hero{{display:grid;grid-template-columns:1fr minmax(260px,460px);gap:28px;align-items:start}}.eyebrow{{color:#176fe5;font-weight:700;font-size:12px}}h1{{font-size:30px;margin:9px 0}}.summary{{font-size:16px;line-height:1.75;color:#465266}}.cover{{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;box-shadow:0 12px 35px #1a2e4a22}}.meta{{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}}.meta span{{background:#fff;border:1px solid #dbe3ec;border-radius:5px;padding:7px 10px;font-size:11px}}article{{background:#fff;border:1px solid #dde5ed;border-radius:9px;margin-top:16px;padding:20px}}article h2{{font-size:14px;margin:0 0 12px}}article p{{white-space:pre-wrap;line-height:1.9;font-family:"PMingLiU",serif}}.document-body{{font-family:"PMingLiU",serif;line-height:1.9}}.document-body img{{display:block;max-width:100%;max-height:620px;margin:14px auto;border-radius:7px}}.document-body figure{{margin:16px 0}}.document-body figcaption{{text-align:center;color:#687386;font-size:12px}}table{{border-collapse:collapse;width:100%;font-size:11px}}th,td{{border:1px solid #dfe5ec;padding:8px;text-align:left}}th{{background:#f5f7fa}}@media(max-width:720px){{main{{grid-template-columns:1fr}}aside{{display:none}}section{{padding:22px}}.hero{{grid-template-columns:1fr}}header input{{width:140px}}}}
+</style></head><body><header><strong>{title}</strong><span>離線開發版｜匯出 {html.escape(data['exported_at'])}</span><input id="search" placeholder="搜尋節點"></header><main><aside><h2>專案節點</h2><div id="nav"></div></aside><section id="content"></section></main><script>window.__PROJECT_DATA__={encoded};
+const D=window.__PROJECT_DATA__,nav=document.querySelector('#nav'),content=document.querySelector('#content'),search=document.querySelector('#search');
+function renderNav(q=''){{nav.innerHTML='';D.nodes.filter(n=>(n.readable_id+' '+n.title+' '+n.summary).toLowerCase().includes(q.toLowerCase())).forEach(n=>{{const b=document.createElement('button');b.className='node-link';b.innerHTML='<b>'+n.readable_id+'</b><span>'+n.title+'</span>';b.onclick=()=>location.hash='#/node/'+n.id;nav.appendChild(b)}})}}
+function render(){{const id=location.hash.split('/').pop(),n=D.nodes.find(x=>x.id===id)||D.nodes[0];if(!n)return;document.querySelectorAll('.node-link').forEach(x=>x.classList.toggle('active',x.textContent.includes(n.readable_id)));content.innerHTML=`<div class="hero"><div><span class="eyebrow">${{n.readable_id}} · ${{n.type_label}}</span><h1>${{n.title}}</h1><p class="summary">${{n.summary}}</p><div class="meta"><span>狀態｜${{n.status}}</span><span>地點｜${{n.location||'未設定'}}</span><span>時間｜${{n.time||'未設定'}}</span><span>人物｜${{n.characters||'未設定'}}</span></div></div>${{n.cover_url?`<img class="cover" src="${{n.cover_url}}">`:''}}</div><article><h2>場景目的</h2><p>${{n.purpose||'尚未填寫'}}</p></article>${{n.variable_effects.length?`<article><h2>流程與旗標變更</h2><table><thead><tr><th>時機</th><th>變數</th><th>操作</th><th>值</th></tr></thead><tbody>${{n.variable_effects.map(r=>`<tr><td>${{r.timing==='enter'?'進入節點':'完成節點'}}</td><td>${{r.variable_name}}</td><td>${{r.operation}}</td><td>${{r.value||'—'}}</td></tr>`).join('')}}</tbody></table></article>`:''}}<article><h2>劇情正文</h2><div class="document-body">${{n.document_html||'<p>尚未撰寫正文</p>'}}</div></article><article><h2>開發腳本</h2>${{n.scripts.length?`<table><thead><tr><th>行</th><th>類型</th><th>角色</th><th>內容</th><th>背景</th><th>音效</th></tr></thead><tbody>${{n.scripts.map((r,i)=>`<tr><td>${{i+1}}</td><td>${{r.block_type}}</td><td>${{r.speaker}}</td><td>${{r.text}}</td><td>${{r.background}}</td><td>${{r.sound}}</td></tr>`).join('')}}</tbody></table>`:'尚無開發腳本'}}</article>${{n.attachments.length?`<article><h2>附件</h2>${{n.attachments.map(a=>`<p><a download="${{a.name}}" href="${{a.data_url}}">下載 ${{a.name}}</a> · ${{Math.ceil(a.size/1024)}} KB</p>`).join('')}}</article>`:''}}`}};
+search.oninput=e=>renderNav(e.target.value);window.onhashchange=render;renderNav();render();</script></body></html>'''
+
+
+def printable_html(data: dict[str, Any]) -> str:
+    """Render the same export payload as a static, A4-friendly review document."""
+    escape = lambda value: html.escape(str(value or ""))
+    type_labels = NODE_TYPE_LABELS
+    status_labels = {"draft": "草稿", "in_progress": "進行中", "review": "待確認", "final": "已定稿"}
+    chapters = {item["id"]: item for item in data["chapters"]}
+    nodes = sorted(data["nodes"], key=lambda item: (chapters.get(item["chapter_id"], {}).get("sort_order", 0), item.get("sort_order", 0)))
+    node_by_id = {item["id"]: item for item in nodes}
+    outgoing: dict[str, list[str]] = {}
+    for edge in data["edges"]:
+        target = node_by_id.get(edge["target_node_id"], {})
+        label = edge.get("label") or edge.get("condition_expression") or "下一節點"
+        outgoing.setdefault(edge["source_node_id"], []).append(f'{escape(label)} → {escape(target.get("readable_id", "?"))}')
+
+    outline_rows = []
+    for node in nodes:
+        chapter = chapters.get(node["chapter_id"], {})
+        outline_rows.append(
+            f'<tr><td><b>{escape(node["readable_id"])}</b></td><td>{escape(chapter.get("title"))}</td>'
+            f'<td>{escape(node["title"])}</td><td>{escape(type_labels.get(node["node_type"], node["node_type"]))}</td>'
+            f'<td>{"<br>".join(outgoing.get(node["id"], ["—"]))}</td></tr>'
+        )
+
+    node_sections = []
+    operation_labels = {"set": "設為", "add": "增加", "subtract": "減少", "toggle": "切換"}
+    timing_labels = {"enter": "進入節點", "exit": "完成節點"}
+    for node in nodes:
+        chapter = chapters.get(node["chapter_id"], {})
+        meta = [
+            ("章節", chapter.get("title", "")), ("狀態", status_labels.get(node["status"], node["status"])),
+            ("地點", node.get("location") or "未設定"), ("時間", node.get("time") or "未設定"),
+            ("登場人物", node.get("characters") or "未設定"), ("條件", node.get("condition_expression") or "—"),
+        ]
+        meta_html = "".join(f'<div><dt>{escape(label)}</dt><dd>{escape(value)}</dd></div>' for label, value in meta)
+        cover = f'<img class="cover" src="{node["cover_url"]}" alt="{escape(node["title"])}">' if node.get("cover_url") else ""
+        document = node.get("document_html") or '<p class="empty">尚未撰寫正文</p>'
+        scripts = node.get("scripts", [])
+        if scripts:
+            rows = []
+            for index, row in enumerate(scripts, 1):
+                performer = "／".join(value for value in (row.get("speaker", ""), row.get("expression", "")) if value)
+                direction = "；".join(value for value in (row.get("command", ""), row.get("notes", "")) if value)
+                rows.append(
+                    f'<tr><td>{index}</td><td>{escape(row["block_type"])}</td><td>{escape(performer)}</td>'
+                    f'<td>{escape(row["text"])}</td><td>{escape(row["background"])}</td><td>{escape(row["sound"])}</td>'
+                    f'<td>{escape(direction)}</td></tr>'
+                )
+            script_html = f'<table class="scripts"><thead><tr><th>行</th><th>類型</th><th>角色／表情</th><th>內容</th><th>背景</th><th>音效</th><th>指令／備註</th></tr></thead><tbody>{"".join(rows)}</tbody></table>'
+        else:
+            script_html = '<p class="empty">尚無開發腳本</p>'
+        effect_rows = "".join(
+            f'<tr><td>{escape(timing_labels.get(effect["timing"], effect["timing"]))}</td>'
+            f'<td>{escape(effect["variable_name"])}</td><td>{escape(operation_labels.get(effect["operation"], effect["operation"]))}</td>'
+            f'<td>{escape(effect.get("value") or "—")}</td></tr>'
+            for effect in node.get("variable_effects", [])
+        )
+        effects_html = f'<section class="content-block"><h2>流程與旗標變更</h2><table><thead><tr><th>時機</th><th>變數</th><th>操作</th><th>值</th></tr></thead><tbody>{effect_rows}</tbody></table></section>' if effect_rows else ""
+        attachment_html = ""
+        if node.get("attachments"):
+            items = "".join(f'<li>{escape(item["name"])} · {max(1, (int(item["size"]) + 1023) // 1024)} KB</li>' for item in node["attachments"])
+            attachment_html = f'<section class="content-block"><h2>附件</h2><ul>{items}</ul></section>'
+        node_sections.append(f'''<article class="node-page">
+          <div class="node-heading"><div><span>{escape(node["readable_id"])} · {escape(type_labels.get(node["node_type"], node["node_type"]))}</span><h1>{escape(node["title"])}</h1><p>{escape(node.get("summary") or "尚未填寫劇情摘要")}</p></div>{cover}</div>
+          <dl class="meta-grid">{meta_html}</dl>
+          <div class="design-grid"><section class="purpose"><h2>場景目的</h2><p>{escape(node.get("purpose") or "尚未填寫")}</p></section><section class="purpose"><h2>開發備註</h2><p>{escape(node.get("developer_notes") or "尚未填寫")}</p></section></div>
+          {effects_html}
+          <section class="content-block"><h2>劇情正文</h2><div class="document-body">{document}</div></section>
+          <section class="content-block"><h2>開發腳本</h2>{script_html}</section>
+          {attachment_html}
+        </article>''')
+
+    project_name = escape(data["project"]["name"])
+    return f'''<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>{project_name}｜劇情大綱</title><style>
+@page{{size:A4;margin:15mm 13mm 17mm}}*{{box-sizing:border-box}}html{{print-color-adjust:exact;-webkit-print-color-adjust:exact}}body{{margin:0;color:#172033;font-family:"Microsoft JhengHei","Noto Sans TC",sans-serif;font-size:10.5pt;line-height:1.65}}.cover-page{{height:255mm;display:flex;flex-direction:column;justify-content:center;padding:16mm;border-top:5px solid #176fe5}}.cover-page .brand{{color:#176fe5;font-weight:700;letter-spacing:.14em}}.cover-page h1{{font-size:34pt;line-height:1.2;margin:10mm 0 4mm}}.cover-page p{{font-size:14pt;color:#596579}}.cover-page dl{{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm;margin-top:24mm}}.cover-page dl div{{border-top:1px solid #cad5e2;padding-top:3mm}}dt{{color:#69768a;font-size:8.5pt}}dd{{margin:1mm 0 0;font-weight:600}}.outline{{break-before:page}}.outline>h1{{font-size:22pt;margin:0 0 5mm}}table{{width:100%;border-collapse:collapse;font-size:8.5pt}}th,td{{border:1px solid #d9e1ea;padding:2.2mm;vertical-align:top}}th{{background:#edf4fc;color:#24415f;text-align:left}}.node-page{{break-before:page}}.node-heading{{display:grid;grid-template-columns:1fr 58mm;gap:8mm;align-items:start;border-bottom:1px solid #d8e1ea;padding-bottom:6mm}}.node-heading>div>span{{color:#176fe5;font-size:9pt;font-weight:700;letter-spacing:.04em}}.node-heading h1{{font-size:24pt;line-height:1.2;margin:2mm 0 3mm}}.node-heading p{{margin:0;color:#526075;font-size:11pt}}.cover{{display:block;width:58mm;height:35mm;object-fit:cover;border-radius:2mm}}.meta-grid{{display:grid;grid-template-columns:repeat(3,1fr);margin:5mm 0;border:1px solid #dfe5ec;border-radius:2mm;overflow:hidden}}.meta-grid div{{padding:2.6mm 3mm;border-right:1px solid #e3e8ee;border-bottom:1px solid #e3e8ee}}.meta-grid div:nth-child(3n){{border-right:0}}.meta-grid div:nth-last-child(-n+3){{border-bottom:0}}.design-grid{{display:grid;grid-template-columns:1fr 1fr;gap:7mm}}.purpose,.content-block{{margin-top:5mm;break-inside:auto}}h2{{font-size:11pt;margin:0 0 2mm;padding-left:2.5mm;border-left:3px solid #176fe5}}p{{margin:0 0 2.5mm;white-space:pre-wrap}}.document-body{{font-family:"PMingLiU","Noto Serif TC",serif;font-size:11pt;line-height:1.9}}.document-body h1,.document-body h2,.document-body h3{{border:0;padding:0}}.document-body img{{display:block;max-width:100%;max-height:120mm;margin:4mm auto;border-radius:2mm}}.document-body table{{margin:3mm 0}}.scripts{{font-size:7.5pt;table-layout:fixed}}.scripts th:nth-child(1){{width:7mm}}.scripts th:nth-child(2){{width:13mm}}.scripts th:nth-child(3){{width:18mm}}.scripts th:nth-child(5),.scripts th:nth-child(6){{width:20mm}}.scripts th:nth-child(7){{width:26mm}}.scripts td{{overflow-wrap:anywhere}}.empty{{color:#8a95a4;font-style:italic}}a{{color:#176fe5}}blockquote{{margin:3mm 0;padding:2mm 4mm;border-left:3px solid #9bbce1;background:#f4f8fc}}ul,ol{{padding-left:6mm}}
+</style></head><body><section class="cover-page"><span class="brand">敘事工坊 · STORY PLANNER</span><h1>{project_name}</h1><p>遊戲劇情大綱與開發腳本</p><dl><div><dt>匯出時間</dt><dd>{escape(data["exported_at"])}</dd></div><div><dt>章節</dt><dd>{len(data["chapters"])} 章</dd></div><div><dt>節點</dt><dd>{len(nodes)} 節點</dd></div></dl></section><section class="outline"><h1>劇情路線總覽</h1><table><thead><tr><th>節點</th><th>章節</th><th>標題</th><th>類型</th><th>下一節點</th></tr></thead><tbody>{"".join(outline_rows)}</tbody></table></section>{"".join(node_sections)}</body></html>'''
+
+
+def chromium_executable_candidates() -> list[Path]:
+    roots = [Path(os.environ.get(name, "")) for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if os.environ.get(name)]
+    relative_paths = (
+        Path("Microsoft/Edge/Application/msedge.exe"),
+        Path("Google/Chrome/Application/chrome.exe"),
+        Path("Chromium/Application/chrome.exe"),
+    )
+    return [root / relative for root in roots for relative in relative_paths if (root / relative).is_file()]
+
+
+def render_pdf(content: str, destination: Path) -> None:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise HTTPException(503, "PDF renderer is not installed; reinstall backend requirements") from exc
+    launch_errors: list[str] = []
+    with sync_playwright() as playwright:
+        browser = None
+        for executable in chromium_executable_candidates():
+            try:
+                browser = playwright.chromium.launch(headless=True, executable_path=str(executable))
+                break
+            except Exception as exc:
+                launch_errors.append(f"{executable.name}: {exc}")
+        if browser is None:
+            try:
+                browser = playwright.chromium.launch(headless=True)
+            except Exception as exc:
+                launch_errors.append(str(exc))
+                raise HTTPException(503, "No usable Chromium browser was found for PDF export") from exc
+        try:
+            page = browser.new_page()
+            page.set_content(content, wait_until="load")
+            page.wait_for_function("Array.from(document.images).every((image) => image.complete)")
+            page.emulate_media(media="print")
+            page.pdf(
+                path=str(destination), format="A4", print_background=True, prefer_css_page_size=True,
+                display_header_footer=True, header_template="<span></span>",
+                footer_template='<div style="width:100%;font-size:8px;color:#748094;text-align:center"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+            )
+        finally:
+            browser.close()
+
+
+@app.get("/api/projects/{project_id}/exports/html")
+def export_html(project_id: str) -> FileResponse:
+    with SessionLocal() as session:
+        data = export_payload(session, project_id)
+    path = EXPORTS / f"{data['project']['name']}_開發版.html"
+    path.write_text(offline_html(data), encoding="utf-8")
+    return FileResponse(path, media_type="text/html", filename=path.name)
+
+
+@app.get("/api/projects/{project_id}/exports/pdf")
+def export_pdf(project_id: str) -> FileResponse:
+    with SessionLocal() as session:
+        data = export_payload(session, project_id)
+    path = EXPORTS / f"{data['project']['name']}_劇情大綱.pdf"
+    render_pdf(printable_html(data), path)
+    return FileResponse(path, media_type="application/pdf", filename=path.name)
+
+
+def style_sheet(sheet) -> None:
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="315B85")
+        cell.alignment = Alignment(vertical="center")
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    for column in sheet.columns:
+        letter = column[0].column_letter
+        length = min(max(len(str(cell.value or "")) for cell in column) + 2, 45)
+        sheet.column_dimensions[letter].width = max(length, 10)
+
+
+@app.get("/api/projects/{project_id}/backup")
+def backup_project(project_id: str) -> FileResponse:
+    with SessionLocal() as session:
+        project = session.get(Project, project_id)
+        if not project:
+            raise HTTPException(404, "Project not found")
+        project_name = project.name
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    archive_path = EXPORTS / f"{project_name}_{timestamp}.storyzip"
+    with tempfile.TemporaryDirectory(prefix="story-backup-") as temp_name:
+        staging = Path(temp_name) / f"{project_name}.storyproject"
+        shutil.copytree(PROJECT_DIR, staging, ignore=shutil.ignore_patterns("exports", "*.storyzip", "project.db", "project.db-wal", "project.db-shm"))
+        source_db = sqlite3.connect(DB_PATH)
+        target_db = sqlite3.connect(staging / "project.db")
+        try:
+            source_db.backup(target_db)
+        finally:
+            target_db.close()
+            source_db.close()
+        with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            for path in staging.rglob("*"):
+                if path.is_file():
+                    archive.write(path, path.relative_to(staging).as_posix())
+    return FileResponse(archive_path, media_type="application/zip", filename=archive_path.name)
+
+
+@app.post("/api/projects/restore")
+async def restore_project(file: UploadFile = File(...)) -> dict[str, Any]:
+    if not (file.filename or "").lower().endswith(".storyzip"):
+        raise HTTPException(400, "Only .storyzip backups are accepted")
+    data = await file.read()
+    if len(data) > 2 * 1024 * 1024 * 1024:
+        raise HTTPException(413, "Backup exceeds 2 GB")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(400, "Invalid backup archive") from exc
+    members = archive.infolist()
+    names = {item.filename for item in members}
+    if "manifest.json" not in names or "project.db" not in names:
+        raise HTTPException(400, "Backup is missing manifest.json or project.db")
+    for item in members:
+        member_path = Path(item.filename)
+        if member_path.is_absolute() or ".." in member_path.parts:
+            raise HTTPException(400, "Unsafe path in backup")
+    base_name = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff._-]+", "-", Path(file.filename or "restored").stem).strip("-_") or "restored"
+    destination = RESTORED_PROJECTS / f"{base_name}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    destination.mkdir(parents=True, exist_ok=False)
+    archive.extractall(destination)
+    archive.close()
+    try:
+        manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    except Exception as exc:
+        shutil.rmtree(destination)
+        raise HTTPException(400, "Invalid manifest.json") from exc
+    return {"ok": True, "project_name": manifest.get("name", base_name), "restored_path": str(destination)}
+
+
+@app.get("/api/projects/{project_id}/exports/xlsx")
+def export_xlsx(project_id: str) -> FileResponse:
+    with SessionLocal() as session:
+        data = graph_data(session, project_id)
+        node_by_id = {node["id"]: node for node in data["nodes"]}
+        chapter_by_id = {chapter["id"]: chapter for chapter in data["chapters"]}
+        workbook = Workbook()
+        outline = workbook.active
+        outline.title = "01_劇情大綱"
+        outline.append(["節點 ID", "章節", "標題", "類型", "摘要", "前置", "出口", "狀態"])
+        for node in data["nodes"]:
+            prev = "、".join(node_by_id.get(edge["source_node_id"], {}).get("readable_id", "?") for edge in data["edges"] if edge["target_node_id"] == node["id"])
+            nxt = "、".join(node_by_id.get(edge["target_node_id"], {}).get("readable_id", "?") for edge in data["edges"] if edge["source_node_id"] == node["id"])
+            outline.append([node["readable_id"], chapter_by_id[node["chapter_id"]]["title"], node["title"], NODE_TYPE_LABELS.get(node["node_type"], node["node_type"]), node["summary"], prev, nxt, node["status"]])
+        scripts = workbook.create_sheet("02_完整腳本")
+        scripts.append(["節點 ID", "行號", "類型", "角色", "表情", "內容", "背景", "音效", "演出／備註"])
+        for node in data["nodes"]:
+            blocks = session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node["id"]).order_by(ScriptBlock.sort_order))
+            for block in blocks:
+                scripts.append([node["readable_id"], block.sort_order, block.block_type, block.speaker, block.expression, block.text, block.background, block.sound, block.notes])
+        choices = workbook.create_sheet("03_選項與分支")
+        choices.append(["來源節點", "標籤／選項", "條件", "跳轉目標", "連線類型"])
+        for edge in data["edges"]:
+            choices.append([node_by_id.get(edge["source_node_id"], {}).get("readable_id"), edge["label"], edge["condition_expression"], node_by_id.get(edge["target_node_id"], {}).get("readable_id"), edge["edge_type"]])
+        variables = workbook.create_sheet("04_變數與旗標")
+        variables.append(["名稱", "型別", "初始值", "設定位置", "使用位置", "說明"])
+        operation_labels = {"set": "設為", "add": "增加", "subtract": "減少", "toggle": "切換"}
+        timing_labels = {"enter": "進入", "exit": "完成"}
+        for variable in data["variables"]:
+            settings = []
+            for effect in data["variable_effects"]:
+                if effect["variable_id"] != variable["id"]:
+                    continue
+                node = node_by_id.get(effect["node_id"], {})
+                value = f" {effect['value']}" if effect.get("value") else ""
+                settings.append(f"{node.get('readable_id', '?')}（{timing_labels.get(effect['timing'], effect['timing'])}：{operation_labels.get(effect['operation'], effect['operation'])}{value}）")
+            usages = []
+            token = re.compile(rf"(?<![A-Za-z0-9_\u4e00-\u9fff]){re.escape(variable['name'])}(?![A-Za-z0-9_\u4e00-\u9fff])")
+            for node in data["nodes"]:
+                if token.search(node.get("condition_expression", "")):
+                    usages.append(node["readable_id"])
+            for edge in data["edges"]:
+                if token.search(edge.get("condition_expression", "")):
+                    usages.append(f"{node_by_id.get(edge['source_node_id'], {}).get('readable_id', '?')} 連線")
+            variables.append([variable["name"], variable["data_type"], variable["initial_value"], "、".join(settings) or "—", "、".join(dict.fromkeys(usages)) or "—", variable["description"]])
+        assets = workbook.create_sheet("05_素材需求")
+        assets.append(["素材 ID", "類型", "名稱", "節點／使用位置", "狀態", "相對路徑"])
+        for asset in session.scalars(select(Asset).where(Asset.project_id == project_id)):
+            usages = session.scalars(select(AssetUsage).where(AssetUsage.asset_id == asset.id))
+            assets.append([asset.id, asset.kind, asset.name, "、".join(item.entity_id for item in usages), asset.status, asset.relative_path])
+        revisions = workbook.create_sheet("06_修改資訊")
+        revisions.append(["專案", "版本", "匯出時間", "資料格式"])
+        revisions.append([data["project"]["name"], "0.1.0", datetime.now().isoformat(timespec="minutes"), "storyproject schema 2"])
+        for sheet in workbook.worksheets:
+            style_sheet(sheet)
+        path = EXPORTS / f"{data['project']['name']}_開發資料.xlsx"
+        workbook.save(path)
+    return FileResponse(path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=path.name)
