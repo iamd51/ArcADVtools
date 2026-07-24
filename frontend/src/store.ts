@@ -5,11 +5,15 @@ import type { Chapter, Character, Location, ProjectGraph, StoryEdgeData, StoryNo
 
 type SaveStatus = 'saved' | 'saving' | 'error'
 export type RailSection = '結構' | '素材' | '角色' | '地點' | '變數' | '設定'
+export type WorkspaceView = 'canvas' | 'node'
+export type CanvasViewport = { x: number; y: number; zoom: number }
 
 interface StoryState {
   graph: ProjectGraph | null
   selectedNodeId: string | null
   selectedEdgeId: string | null
+  workspaceView: WorkspaceView
+  canvasViewport: CanvasViewport | null
   copiedNodeId: string | null
   saveStatus: SaveStatus
   issues: ValidationIssue[]
@@ -20,6 +24,9 @@ interface StoryState {
   load: () => Promise<void>
   selectNode: (id: string | null) => void
   selectEdge: (id: string | null) => void
+  openNodePage: (id?: string) => void
+  closeNodePage: () => void
+  setCanvasViewport: (viewport: CanvasViewport) => void
   setSearch: (value: string) => void
   openResource: (section: RailSection, id?: string | null) => void
   updateNode: (id: string, updates: Partial<StoryNodeData>) => void
@@ -72,6 +79,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   graph: null,
   selectedNodeId: null,
   selectedEdgeId: null,
+  workspaceView: 'canvas',
+  canvasViewport: null,
   copiedNodeId: null,
   saveStatus: 'saved',
   issues: [],
@@ -89,10 +98,17 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     graph.characters ??= []
     graph.locations ??= []
     graph.variable_effects ??= []
-    set({ graph, selectedNodeId: graph.nodes[1]?.id ?? graph.nodes[0]?.id ?? null, selectedEdgeId: null })
+    set({ graph, selectedNodeId: graph.nodes[1]?.id ?? graph.nodes[0]?.id ?? null, selectedEdgeId: null, workspaceView: 'canvas', canvasViewport: null })
   },
   selectNode: (selectedNodeId) => set({ selectedNodeId, selectedEdgeId: null }),
   selectEdge: (selectedEdgeId) => set({ selectedEdgeId }),
+  openNodePage: (id) => {
+    const selectedNodeId = id ?? get().selectedNodeId
+    if (!selectedNodeId || !get().graph?.nodes.some((node) => node.id === selectedNodeId)) return
+    set({ selectedNodeId, selectedEdgeId: null, workspaceView: 'node' })
+  },
+  closeNodePage: () => set({ workspaceView: 'canvas' }),
+  setCanvasViewport: (canvasViewport) => set({ canvasViewport }),
   setSearch: (search) => set({ search }),
   openResource: (activeRail, focusedResourceId = null) => set({ activeRail, focusedResourceId }),
   updateNode: (id, updates) => {
@@ -202,7 +218,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       edges: graph.edges.filter((edge) => edge.source_node_id !== selectedNodeId && edge.target_node_id !== selectedNodeId),
       variable_effects: graph.variable_effects.filter((effect) => effect.node_id !== selectedNodeId),
     }
-    set({ graph: next, selectedNodeId: null, selectedEdgeId: null, saveStatus: 'saving' })
+    set({ graph: next, selectedNodeId: null, selectedEdgeId: null, workspaceView: 'canvas', saveStatus: 'saving' })
     persist(next)
     await removeNode(selectedNodeId)
     set({ saveStatus: 'saved' })

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { BottomEditor } from './components/BottomEditor'
 import { Inspector } from './components/Inspector'
 import { LeftSidebar } from './components/LeftSidebar'
+import { NodeWorkspace } from './components/NodeWorkspace'
 import { StoryCanvas } from './components/StoryCanvas'
 import { TopBar } from './components/TopBar'
 import { ValidationDrawer } from './components/ValidationDrawer'
@@ -17,6 +18,8 @@ export default function App() {
   const copySelected = useStoryStore((state) => state.copySelected)
   const pasteCopied = useStoryStore((state) => state.pasteCopied)
   const duplicateSelected = useStoryStore((state) => state.duplicateSelected)
+  const workspaceView = useStoryStore((state) => state.workspaceView)
+  const closeNodePage = useStoryStore((state) => state.closeNodePage)
 
   useEffect(() => { void load() }, [load])
 
@@ -24,6 +27,11 @@ export default function App() {
     const handleKey = (event: KeyboardEvent) => {
       const element = event.target as HTMLElement
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName) || element.isContentEditable) return
+      if (event.key === 'Escape' && workspaceView === 'node') {
+        event.preventDefault()
+        closeNodePage()
+        return
+      }
       const modifier = event.ctrlKey || event.metaKey
       if (modifier && event.key.toLowerCase() === 'c' && selectedNodeId) {
         event.preventDefault()
@@ -47,18 +55,20 @@ export default function App() {
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [copiedNodeId, copySelected, deleteSelected, duplicateSelected, graph, pasteCopied, selectedEdgeId, selectedNodeId])
+  }, [closeNodePage, copiedNodeId, copySelected, deleteSelected, duplicateSelected, graph, pasteCopied, selectedEdgeId, selectedNodeId, workspaceView])
 
   return (
     <div className="app-shell">
       <TopBar />
-      <div className="app-body">
-        <LeftSidebar />
-        <main className="workspace">
-          <StoryCanvas />
-          <BottomEditor />
-        </main>
-        <Inspector />
+      <div className={'app-body ' + (workspaceView === 'node' ? 'node-page-mode' : '')}>
+        {workspaceView === 'node' ? <NodeWorkspace /> : <>
+          <LeftSidebar />
+          <main className="workspace">
+            <StoryCanvas />
+            <BottomEditor />
+          </main>
+          <Inspector />
+        </>}
       </div>
       <ValidationDrawer />
     </div>

@@ -14,7 +14,7 @@ const AssetPicker = lazy(() => import('./AssetPicker').then((module) => ({ defau
 
 type Tab = 'design' | 'body' | 'script' | 'flow' | 'assets'
 
-export function BottomEditor() {
+export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const graph = useStoryStore((state) => state.graph)
   const selectedNodeId = useStoryStore((state) => state.selectedNodeId)
   const saveStatus = useStoryStore((state) => state.saveStatus)
@@ -32,7 +32,27 @@ export function BottomEditor() {
   const [expandedScriptId, setExpandedScriptId] = useState<string | null>(null)
   const documentTimer = useRef<ReturnType<typeof setTimeout>>()
   const scriptTimer = useRef<ReturnType<typeof setTimeout>>()
+  const documentSnapshot = useRef<{ nodeId: string; json: Record<string, unknown>; text: string } | null>(null)
+  const scriptSnapshot = useRef<{ nodeId: string; blocks: ScriptBlock[] } | null>(null)
+  const selectedNodeIdRef = useRef(selectedNodeId)
+  selectedNodeIdRef.current = selectedNodeId
   const node = graph?.nodes.find((item) => item.id === selectedNodeId)
+
+  const flushDocument = () => {
+    if (documentTimer.current) clearTimeout(documentTimer.current)
+    documentTimer.current = undefined
+    const snapshot = documentSnapshot.current
+    documentSnapshot.current = null
+    if (snapshot) void saveDocument(snapshot.nodeId, snapshot.json, snapshot.text)
+  }
+
+  const flushScripts = () => {
+    if (scriptTimer.current) clearTimeout(scriptTimer.current)
+    scriptTimer.current = undefined
+    const snapshot = scriptSnapshot.current
+    scriptSnapshot.current = null
+    if (snapshot) void saveScripts(snapshot.nodeId, snapshot.blocks)
+  }
 
   const editor = useEditor({
     extensions: [
@@ -49,16 +69,18 @@ export function BottomEditor() {
     onUpdate: ({ editor: activeEditor }) => {
       const text = activeEditor.getText()
       setWordCount(text.replace(/\s/g, '').length)
-      if (!selectedNodeId) return
+      const activeNodeId = selectedNodeIdRef.current
+      if (!activeNodeId) return
       if (documentTimer.current) clearTimeout(documentTimer.current)
-      documentTimer.current = setTimeout(() => void saveDocument(selectedNodeId, activeEditor.getJSON() as Record<string, unknown>, text), 700)
+      documentSnapshot.current = { nodeId: activeNodeId, json: activeEditor.getJSON() as Record<string, unknown>, text }
+      documentTimer.current = setTimeout(flushDocument, 700)
     },
   })
 
   useEffect(() => {
     if (!selectedNodeId || !editor) return
-    if (documentTimer.current) clearTimeout(documentTimer.current)
-    if (scriptTimer.current) clearTimeout(scriptTimer.current)
+    flushDocument()
+    flushScripts()
     let current = true
     setLoading(true)
     Promise.all([fetchDocument(selectedNodeId), fetchScripts(selectedNodeId)]).then(([document, blocks]) => {
@@ -66,12 +88,13 @@ export function BottomEditor() {
       editor.commands.setContent(document.tiptap_json)
       setWordCount(document.plain_text.replace(/\s/g, '').length)
       setScripts(blocks)
+      scriptSnapshot.current = null
       setLoading(false)
     })
     return () => {
       current = false
-      if (documentTimer.current) clearTimeout(documentTimer.current)
-      if (scriptTimer.current) clearTimeout(scriptTimer.current)
+      flushDocument()
+      flushScripts()
     }
   }, [selectedNodeId, graph?.project.id, editor])
 
@@ -85,7 +108,8 @@ export function BottomEditor() {
     setScripts(next)
     if (!selectedNodeId) return
     if (scriptTimer.current) clearTimeout(scriptTimer.current)
-    scriptTimer.current = setTimeout(() => void saveScripts(selectedNodeId, next), 650)
+    scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next }
+    scriptTimer.current = setTimeout(flushScripts, 650)
   }
 
   const addScript = () => {
@@ -95,7 +119,8 @@ export function BottomEditor() {
       block_type: 'TALK', speaker: '', text: '', expression: '', command: '', background: '', sound: '', notes: '',
     }]
     setScripts(next)
-    void saveScripts(selectedNodeId, next)
+    scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next }
+    flushScripts()
   }
 
   const deleteScript = (id: string) => {
@@ -103,7 +128,8 @@ export function BottomEditor() {
     const next = scripts.filter((block) => block.id !== id).map((block, index) => ({ ...block, sort_order: index + 1 }))
     setScripts(next)
     setExpandedScriptId(null)
-    void saveScripts(selectedNodeId, next)
+    scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next }
+    flushScripts()
   }
 
   const openLinkPanel = () => {
@@ -180,7 +206,7 @@ export function BottomEditor() {
   if (!node) return <section className="bottom-editor empty-bottom">選取節點後即可撰寫劇情與開發腳本。</section>
 
   return (
-    <section className="bottom-editor">
+    <section className={'bottom-editor ' + (mode === 'page' ? 'node-page-editor' : '')}>
       <div className="editor-tabs">
         <button className={activeTab === 'design' ? 'active' : ''} onClick={() => setActiveTab('design')}>劇情設計</button>
         <button className={activeTab === 'body' ? 'active' : ''} onClick={() => setActiveTab('body')}>劇情正文</button>
@@ -191,14 +217,15 @@ export function BottomEditor() {
       </div>
       {activeTab === 'design' && (
         <div className="design-grid">
+          <article><span>劇情摘要</span><p>{node.summary || '尚未設定'}</p></article>
           <article><span>場景目的</span><p>{node.purpose || '尚未設定'}</p></article>
-          <article><span>玩家進入前知道什麼</span><p>主角只知道朋友在幽町失蹤，沒有警方正式紀錄。</p></article>
-          <article><span>本段新增／隱藏資訊</span><p>行李被提前送到房間；房東似乎認識主角。</p></article>
-          <article><span>情緒與演出意圖</span><p>親切表面下保持一點不合理，讓玩家主動懷疑。</p></article>
+          <article><span>登場與時空</span><p>{[node.location, node.time, node.characters].filter(Boolean).join('　／　') || '尚未設定'}</p></article>
+          <article><span>開發備註</span><p>{node.developer_notes || '尚未設定'}</p></article>
+          {node.node_type === 'condition' && <article><span>條件運算式</span><p>{node.condition_expression || '尚未設定'}</p></article>}
         </div>
       )}
       {(activeTab === 'body' || activeTab === 'script') && (
-        <div className={`editor-split ${activeTab === 'script' ? 'script-focus' : ''}`}>
+        <div className={'editor-split ' + (activeTab === 'script' ? 'script-focus' : 'body-focus')}>
           <div className="prose-pane">
             <div className="format-toolbar">
               <button title="復原" onClick={() => editor?.chain().focus().undo().run()}><Undo2 size={15} /></button>
