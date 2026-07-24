@@ -12,7 +12,7 @@ Local-first 的遊戲劇情路線圖、正文與開發腳本編輯器。它把�
 - 正文與開發腳本：Tiptap 圖文編輯器、表格、腳本行、角色／表情、背景、音效與演出備註
 - 流程與變數：進入／完成節點時設定、增加、減少或切換旗標，並在流程檢查與匯出中保留
 - 專案管理：多個 `.storyproject`、章節、角色、地點、變數、素材庫、自訂模板與 `.storyzip` 備份
-- 分享與交付：離線 HTML、XLSX、PDF，以及透過 Figma 接收器建立可編輯的路線圖圖層
+- 分享與交付：含互動式路線圖的離線 HTML、XLSX、PDF，以及透過 Figma 接收器建立可編輯的路線圖圖層
 - 流程檢查：孤立節點、死路、失效跳轉、不可達結局、循環、未定義變數與未知節點類型
 
 ## 啟動
@@ -74,7 +74,7 @@ npm run dev
 - 素材庫引用位置反查與「替換所有引用」
 - 一鍵建立 `.storyzip` 備份，以及安全還原到新位置
 - 孤立節點、死路、不可達結局、循環與未定義變數檢查
-- 離線 HTML、XLSX，以及由 Chromium 產生的 A4 PDF 匯出
+- 離線 HTML（內含可縮放、拖曳與節點跳轉的 SVG 路線圖）、XLSX，以及由 Chromium 產生的 A4 PDF 匯出
 
 架構、假設與階段性取捨請見 [docs/architecture.md](docs/architecture.md) 與 [docs/decisions.md](docs/decisions.md)。
 
