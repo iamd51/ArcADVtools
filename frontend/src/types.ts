@@ -170,6 +170,25 @@ export interface FigmaPublishResult {
   figma_url: string
 }
 
+export interface BackupSettings {
+  enabled: boolean
+  interval_minutes: number
+  retention_count: number
+  backup_root: string
+}
+
+export interface ProjectBackup {
+  id: string
+  project_id: string
+  project_name: string
+  created_at: string
+  reason: 'automatic' | 'manual' | 'pre_restore'
+  filename: string
+  size: number
+  download_url: string
+  created?: boolean
+}
+
 export type SearchResultKind = 'node' | 'document' | 'script' | 'character' | 'location' | 'variable' | 'asset' | 'attachment'
 
 export interface SearchResult {

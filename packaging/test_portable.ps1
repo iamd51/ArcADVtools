@@ -40,12 +40,16 @@ try {
     $figmaPublish = Invoke-RestMethod -Method Post "http://127.0.0.1:47653/api/projects/$($health.project)/publishes/figma" -TimeoutSec 5
     $figmaLatest = Invoke-RestMethod 'http://127.0.0.1:47653/api/figma/publish/latest' -TimeoutSec 5
     $graph = Invoke-RestMethod "http://127.0.0.1:47653/api/projects/$($health.project)/graph" -TimeoutSec 5
+    $backupSettings = Invoke-RestMethod 'http://127.0.0.1:47653/api/backup-settings' -TimeoutSec 5
+    $backupSnapshot = Invoke-RestMethod -Method Post "http://127.0.0.1:47653/api/projects/$($health.project)/backups?reason=automatic&force=false" -TimeoutSec 15
+    $backupHistory = Invoke-RestMethod "http://127.0.0.1:47653/api/projects/$($health.project)/backups" -TimeoutSec 5
     $figmaReady = $figmaLatest.format -eq 'arcadv-figma-publish' -and
         $figmaLatest.revision -eq $figmaPublish.revision -and
         $figmaLatest.nodes.Count -eq $figmaPublish.node_count
     $variableEffectsReady = $health.schema_revision -eq '0002_variable_effects' -and $graph.variable_effects.Count -ge 3
-    if ($page.StatusCode -ne 200 -or $scriptStatus -ne 200 -or $styleStatus -ne 200 -or -not $sampleExists -or -not $figmaReady -or -not $variableEffectsReady) {
-        throw '封裝程式未完整提供首頁、靜態資源、示範專案、旗標效果或 Figma 發佈資料。'
+    $backupReady = $backupSettings.enabled -and $backupSnapshot.created -and $backupHistory.Count -ge 1
+    if ($page.StatusCode -ne 200 -or $scriptStatus -ne 200 -or $styleStatus -ne 200 -or -not $sampleExists -or -not $figmaReady -or -not $variableEffectsReady -or -not $backupReady) {
+        throw '封裝程式未完整提供首頁、靜態資源、示範專案、旗標效果、備份中心或 Figma 發佈資料。'
     }
     [PSCustomObject]@{
         Pid = $process.Id
@@ -60,6 +64,8 @@ try {
         FigmaNodes = $figmaPublish.node_count
         SchemaRevision = $health.schema_revision
         VariableEffects = $graph.variable_effects.Count
+        BackupCenter = $backupReady
+        Backups = $backupHistory.Count
         DataRoot = $qaResolved
     } | Format-List
 } catch {

@@ -1,5 +1,5 @@
 import { seedGraph, seedScripts } from './data/seed'
-import type { AssetRecord, Chapter, Character, FigmaPublishResult, Location, NodeAttachment, NodeDocument, ProjectGraph, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
+import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, Location, NodeAttachment, NodeDocument, ProjectBackup, ProjectGraph, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
 
 let activeProjectId = localStorage.getItem('story-planner-active-project') || 'project-yumachi'
 
@@ -239,6 +239,30 @@ export async function restoreProject(file: File): Promise<{ project_name: string
   const response = await fetch('/api/projects/restore', { method: 'POST', body: form })
   if (!response.ok) throw new Error(await response.text())
   return response.json() as Promise<{ project_name: string; restored_path: string }>
+}
+
+export async function fetchBackupSettings(): Promise<BackupSettings> {
+  return request<BackupSettings>('/api/backup-settings')
+}
+
+export async function updateBackupSettings(settings: Pick<BackupSettings, 'enabled' | 'interval_minutes' | 'retention_count'>): Promise<BackupSettings> {
+  return request<BackupSettings>('/api/backup-settings', { method: 'PUT', body: JSON.stringify(settings) })
+}
+
+export async function fetchProjectBackups(projectId: string): Promise<ProjectBackup[]> {
+  return request<ProjectBackup[]>(`/api/projects/${projectId}/backups`)
+}
+
+export async function createProjectBackup(projectId: string, reason: 'automatic' | 'manual' = 'manual', force = true): Promise<ProjectBackup> {
+  return request<ProjectBackup>(`/api/projects/${projectId}/backups?reason=${reason}&force=${force}`, { method: 'POST' })
+}
+
+export async function deleteProjectBackup(projectId: string, backupId: string): Promise<void> {
+  await request(`/api/projects/${projectId}/backups/${backupId}`, { method: 'DELETE' })
+}
+
+export async function restoreProjectBackup(projectId: string, backupId: string): Promise<{ restored_backup_id: string; safety_backup_id: string }> {
+  return request(`/api/projects/${projectId}/backups/${backupId}/restore`, { method: 'POST' })
 }
 
 export async function fetchProjects(): Promise<ProjectSummary[]> {

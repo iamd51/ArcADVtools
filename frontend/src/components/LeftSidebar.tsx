@@ -4,6 +4,7 @@ import { STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
 import { useStoryStore } from '../store'
 import type { RailSection } from '../store'
 import type { Character, Location, Variable } from '../types'
+import { BackupSettingsPanel } from './BackupSettingsPanel'
 
 const railItems: Array<{ label: RailSection; icon: typeof GitFork }> = [
   { label: '結構', icon: GitFork },
@@ -146,6 +147,7 @@ export function LeftSidebar() {
     if (activeRail === '角色') return <ResourcePanel items={graph.characters} icon={Users} emptyText="尚無角色" focusedId={focusedResourceId} onAdd={addCharacter} onSave={(item) => editCharacter(item as Character)} onDelete={deleteCharacter} fields={[{ key: 'name', label: '角色名稱' }, { key: 'role', label: '劇情定位' }, { key: 'status', label: '狀態', kind: 'select', options: statusOptions }, { key: 'description', label: '角色簡介', kind: 'textarea' }, { key: 'notes', label: '開發備註', kind: 'textarea' }]} />
     if (activeRail === '地點') return <ResourcePanel items={graph.locations} icon={MapPin} emptyText="尚無地點" focusedId={focusedResourceId} onAdd={addLocation} onSave={(item) => editLocation(item as Location)} onDelete={deleteLocation} fields={[{ key: 'name', label: '地點名稱' }, { key: 'region', label: '所屬區域' }, { key: 'status', label: '狀態', kind: 'select', options: statusOptions }, { key: 'description', label: '場景描述', kind: 'textarea' }, { key: 'notes', label: '開發備註', kind: 'textarea' }]} />
     if (activeRail === '變數') return <ResourcePanel items={graph.variables} icon={VariableIcon} emptyText="尚無變數" focusedId={focusedResourceId} onAdd={addVariable} onSave={(item) => editVariable(item as Variable)} onDelete={deleteVariable} fields={[{ key: 'name', label: '變數名稱' }, { key: 'data_type', label: '資料型態', kind: 'select', options: [{ value: 'boolean', label: '布林值' }, { value: 'integer', label: '整數' }, { value: 'string', label: '文字' }] }, { key: 'initial_value', label: '初始值' }, { key: 'description', label: '用途說明', kind: 'textarea' }]} />
+    if (activeRail === '設定') return <BackupSettingsPanel />
     if (activeRail !== '結構') return <div className="empty-section"><Box size={28} /><strong>{activeRail}</strong><p>這個資料區將在下一階段繼續擴充。</p></div>
     return (
       <>
@@ -178,7 +180,7 @@ export function LeftSidebar() {
   }
 
   return (
-    <aside className="left-shell">
+    <aside className={`left-shell ${activeRail !== '結構' ? 'rail-panel-open' : ''}`}>
       <nav className="icon-rail" aria-label="主要功能">{railItems.map(({ label, icon: Icon }) => <button key={label} className={activeRail === label ? 'active' : ''} onClick={() => openResource(label)}><Icon size={20} /><span>{label}</span></button>)}</nav>
       <div className="structure-panel"><div className="panel-title"><strong>{activeRail === '結構' ? '專案結構' : activeRail}</strong><span><Filter size={15} />{!['素材', '設定'].includes(activeRail) && <button title={`新增${activeRail === '結構' ? '節點' : activeRail}`} onClick={addCurrent}><Plus size={16} /></button>}</span></div>{renderPanel()}</div>
     </aside>

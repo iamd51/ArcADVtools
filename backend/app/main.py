@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import uuid
 import zipfile
 from datetime import datetime
@@ -40,10 +41,12 @@ ROOT = Path(os.environ.get("ARCADV_DATA_ROOT", str(BUNDLE_ROOT))).expanduser().r
 DEFAULT_PROJECT_DIR = ROOT / "sample-project" / "幽町奇譚.storyproject"
 PROJECTS_ROOT = ROOT / "projects"
 RESTORED_PROJECTS = ROOT / "restored-projects"
+BACKUPS_ROOT = ROOT / "backups"
 FIGMA_PUBLISH_ROOT = ROOT / "figma-publish"
 FIGMA_LATEST_FILE = FIGMA_PUBLISH_ROOT / "latest.json"
 ACTIVE_STATE_FILE = ROOT / ".storyplanner-active.json"
 PROJECT_REGISTRY_FILE = ROOT / ".storyplanner-projects.json"
+BACKUP_SETTINGS_FILE = ROOT / ".storyplanner-backup-settings.json"
 FRONTEND_ASSETS = BUNDLE_ROOT / "frontend" / "public" / "assets"
 bundled_sample = BUNDLE_ROOT / "sample-project" / "幽町奇譚.storyproject"
 if not DEFAULT_PROJECT_DIR.is_dir() and bundled_sample.is_dir():
@@ -51,7 +54,11 @@ if not DEFAULT_PROJECT_DIR.is_dir() and bundled_sample.is_dir():
     shutil.copytree(bundled_sample, DEFAULT_PROJECT_DIR)
 PROJECTS_ROOT.mkdir(parents=True, exist_ok=True)
 RESTORED_PROJECTS.mkdir(parents=True, exist_ok=True)
+BACKUPS_ROOT.mkdir(parents=True, exist_ok=True)
 FIGMA_PUBLISH_ROOT.mkdir(parents=True, exist_ok=True)
+
+DEFAULT_BACKUP_SETTINGS = {"enabled": True, "interval_minutes": 10, "retention_count": 20}
+BACKUP_LOCK = threading.Lock()
 
 
 def enable_foreign_keys(dbapi_connection, _) -> None:
@@ -1869,15 +1876,136 @@ def style_sheet(sheet) -> None:
         sheet.column_dimensions[letter].width = max(length, 10)
 
 
-@app.get("/api/projects/{project_id}/backup")
-def backup_project(project_id: str) -> FileResponse:
+def backup_settings() -> dict[str, Any]:
+    settings = dict(DEFAULT_BACKUP_SETTINGS)
+    if BACKUP_SETTINGS_FILE.is_file():
+        try:
+            saved = json.loads(BACKUP_SETTINGS_FILE.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                settings.update(saved)
+        except (OSError, json.JSONDecodeError):
+            pass
+    settings["enabled"] = bool(settings.get("enabled", True))
+    try:
+        settings["interval_minutes"] = min(max(int(settings.get("interval_minutes", 10)), 5), 120)
+    except (TypeError, ValueError):
+        settings["interval_minutes"] = DEFAULT_BACKUP_SETTINGS["interval_minutes"]
+    try:
+        settings["retention_count"] = min(max(int(settings.get("retention_count", 20)), 3), 50)
+    except (TypeError, ValueError):
+        settings["retention_count"] = DEFAULT_BACKUP_SETTINGS["retention_count"]
+    settings["backup_root"] = str(BACKUPS_ROOT)
+    return settings
+
+
+def write_backup_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    current = backup_settings()
+    enabled = payload.get("enabled", current["enabled"])
+    interval = payload.get("interval_minutes", current["interval_minutes"])
+    retention = payload.get("retention_count", current["retention_count"])
+    if not isinstance(enabled, bool):
+        raise ValueError("enabled must be a boolean")
+    if isinstance(interval, bool) or not isinstance(interval, int) or not 5 <= interval <= 120:
+        raise ValueError("Backup interval must be 5-120 minutes")
+    if isinstance(retention, bool) or not isinstance(retention, int) or not 3 <= retention <= 50:
+        raise ValueError("Backup retention must be 3-50 copies")
+    saved = {"enabled": enabled, "interval_minutes": interval, "retention_count": retention}
+    BACKUP_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary = BACKUP_SETTINGS_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(BACKUP_SETTINGS_FILE)
+    return {**saved, "backup_root": str(BACKUPS_ROOT)}
+
+
+def backup_project_directory(project_id: str) -> Path:
+    project_key = re.sub(r"[^0-9A-Za-z._-]+", "-", project_id).strip("-.")[:80]
+    if not project_key:
+        project_key = hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:16]
+    path = BACKUPS_ROOT / project_key
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def project_source_signature(project_path: Path) -> str:
+    digest = hashlib.sha256()
+    excluded = {"exports"}
+    for path in sorted(project_path.rglob("*"), key=lambda item: item.as_posix().casefold()):
+        if not path.is_file() or any(part in excluded for part in path.relative_to(project_path).parts):
+            continue
+        if path.name in {"project.db-wal", "project.db-shm"} or path.suffix.lower() == ".storyzip":
+            continue
+        stat = path.stat()
+        digest.update(path.relative_to(project_path).as_posix().encode("utf-8"))
+        digest.update(str(stat.st_size).encode("ascii"))
+        digest.update(str(stat.st_mtime_ns).encode("ascii"))
+    return digest.hexdigest()
+
+
+def backup_metadata(project_id: str) -> list[dict[str, Any]]:
+    root = backup_project_directory(project_id)
+    result: list[dict[str, Any]] = []
+    for path in root.glob("*.json"):
+        try:
+            item = json.loads(path.read_text(encoding="utf-8"))
+            archive_path = root / str(item["filename"])
+            if not archive_path.is_file() or item.get("project_id") != project_id:
+                continue
+            item["size"] = archive_path.stat().st_size
+            item["download_url"] = f"/api/projects/{project_id}/backups/{item['id']}/download"
+            result.append(item)
+        except (OSError, json.JSONDecodeError, KeyError, TypeError):
+            continue
+    return sorted(result, key=lambda item: str(item.get("created_at", "")), reverse=True)
+
+
+def find_backup(project_id: str, backup_id: str) -> tuple[dict[str, Any], Path, Path]:
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{8}", backup_id):
+        raise HTTPException(404, "Backup not found")
+    root = backup_project_directory(project_id).resolve()
+    metadata_path = (root / f"{backup_id}.json").resolve()
+    if metadata_path.parent != root or not metadata_path.is_file():
+        raise HTTPException(404, "Backup not found")
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        archive_path = (root / str(metadata["filename"])).resolve()
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise HTTPException(422, "Backup metadata is invalid") from exc
+    if archive_path.parent != root or not archive_path.is_file() or metadata.get("project_id") != project_id:
+        raise HTTPException(404, "Backup not found")
+    return metadata, archive_path, metadata_path
+
+
+def create_project_backup(project_id: str, reason: str, *, force: bool) -> dict[str, Any]:
+    with BACKUP_LOCK:
+        return build_project_backup(project_id, reason, force=force)
+
+
+def build_project_backup(project_id: str, reason: str, *, force: bool) -> dict[str, Any]:
+    if project_id != ACTIVE_PROJECT_ID:
+        raise HTTPException(409, "Open the project before creating a backup")
     with SessionLocal() as session:
         project = session.get(Project, project_id)
         if not project:
             raise HTTPException(404, "Project not found")
         project_name = project.name
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    archive_path = EXPORTS / f"{project_name}_{timestamp}.storyzip"
+    signature = project_source_signature(PROJECT_DIR)
+    existing = backup_metadata(project_id)
+    if not force and existing and existing[0].get("source_signature") == signature:
+        return {**existing[0], "created": False}
+    if reason == "automatic" and not force and existing:
+        try:
+            newest = datetime.fromisoformat(str(existing[0]["created_at"]))
+            elapsed_seconds = (datetime.now().astimezone() - newest).total_seconds()
+            if elapsed_seconds < backup_settings()["interval_minutes"] * 60:
+                return {**existing[0], "created": False}
+        except (KeyError, TypeError, ValueError):
+            pass
+
+    root = backup_project_directory(project_id)
+    now = datetime.now().astimezone()
+    backup_id = f"{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+    filename = f"{backup_id}.storyzip"
+    archive_path = root / filename
     with tempfile.TemporaryDirectory(prefix="story-backup-") as temp_name:
         staging = Path(temp_name) / f"{project_name}.storyproject"
         shutil.copytree(PROJECT_DIR, staging, ignore=shutil.ignore_patterns("exports", "*.storyzip", "project.db", "project.db-wal", "project.db-shm"))
@@ -1892,7 +2020,133 @@ def backup_project(project_id: str) -> FileResponse:
             for path in staging.rglob("*"):
                 if path.is_file():
                     archive.write(path, path.relative_to(staging).as_posix())
-    return FileResponse(archive_path, media_type="application/zip", filename=archive_path.name)
+
+    metadata = {
+        "id": backup_id,
+        "project_id": project_id,
+        "project_name": project_name,
+        "created_at": now.isoformat(),
+        "reason": reason if reason in {"automatic", "manual", "pre_restore"} else "manual",
+        "filename": filename,
+        "source_signature": signature,
+        "size": archive_path.stat().st_size,
+        "download_url": f"/api/projects/{project_id}/backups/{backup_id}/download",
+        "created": True,
+    }
+    metadata_path = root / f"{backup_id}.json"
+    temporary = metadata_path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(metadata_path)
+
+    retention = backup_settings()["retention_count"]
+    for stale in backup_metadata(project_id)[retention:]:
+        try:
+            _, stale_archive, stale_metadata = find_backup(project_id, stale["id"])
+            stale_archive.unlink(missing_ok=True)
+            stale_metadata.unlink(missing_ok=True)
+        except (OSError, HTTPException):
+            continue
+    return metadata
+
+
+@app.get("/api/backup-settings")
+def get_backup_settings() -> dict[str, Any]:
+    return backup_settings()
+
+
+@app.put("/api/backup-settings")
+def put_backup_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return write_backup_settings(payload)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/projects/{project_id}/backups")
+def list_project_backups(project_id: str) -> list[dict[str, Any]]:
+    return backup_metadata(project_id)
+
+
+@app.post("/api/projects/{project_id}/backups")
+def post_project_backup(project_id: str, reason: str = "manual", force: bool = True) -> dict[str, Any]:
+    return create_project_backup(project_id, reason, force=force)
+
+
+@app.get("/api/projects/{project_id}/backups/{backup_id}/download")
+def download_project_backup(project_id: str, backup_id: str) -> FileResponse:
+    metadata, archive_path, _ = find_backup(project_id, backup_id)
+    project_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "-", str(metadata.get("project_name", "project")))
+    return FileResponse(archive_path, media_type="application/zip", filename=f"{project_name}_{backup_id}.storyzip")
+
+
+@app.delete("/api/projects/{project_id}/backups/{backup_id}")
+def delete_project_backup(project_id: str, backup_id: str) -> dict[str, bool]:
+    _, archive_path, metadata_path = find_backup(project_id, backup_id)
+    archive_path.unlink()
+    metadata_path.unlink()
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/backups/{backup_id}/restore")
+def restore_project_backup(project_id: str, backup_id: str) -> dict[str, Any]:
+    with BACKUP_LOCK:
+        return perform_project_backup_restore(project_id, backup_id)
+
+
+def perform_project_backup_restore(project_id: str, backup_id: str) -> dict[str, Any]:
+    if project_id != ACTIVE_PROJECT_ID:
+        raise HTTPException(409, "Open the project before restoring a backup")
+    _, archive_path, _ = find_backup(project_id, backup_id)
+    safety_backup = build_project_backup(project_id, "pre_restore", force=True)
+    current_path = PROJECT_DIR.resolve()
+    parent = current_path.parent
+    staging = Path(tempfile.mkdtemp(prefix=".arcnote-restore-new-", dir=parent))
+    rollback = parent / f".arcnote-restore-old-{uuid.uuid4().hex}"
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            for item in archive.infolist():
+                member_path = Path(item.filename)
+                if member_path.is_absolute() or ".." in member_path.parts:
+                    raise ValueError("Unsafe path in backup")
+            archive.extractall(staging)
+        restored_manifest = manifest_data(staging)
+        if restored_manifest.get("project_id") != project_id:
+            raise ValueError("Backup belongs to another project")
+        restored_db = staging / "project.db"
+        if not restored_db.is_file():
+            raise ValueError("Backup is missing project.db")
+        connection = sqlite3.connect(restored_db)
+        try:
+            if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("Backup database failed integrity check")
+        finally:
+            connection.close()
+
+        if engine is not None:
+            engine.dispose()
+        os.replace(current_path, rollback)
+        try:
+            os.replace(staging, current_path)
+            configure_project(current_path)
+        except Exception:
+            if current_path.exists():
+                shutil.rmtree(current_path, ignore_errors=True)
+            os.replace(rollback, current_path)
+            configure_project(current_path)
+            raise
+        shutil.rmtree(rollback, ignore_errors=True)
+    except Exception as exc:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        raise HTTPException(422, f"無法還原備份：{exc}") from exc
+    return {"ok": True, "restored_backup_id": backup_id, "safety_backup_id": safety_backup["id"]}
+
+
+@app.get("/api/projects/{project_id}/backup")
+def backup_project(project_id: str) -> FileResponse:
+    metadata = create_project_backup(project_id, "manual", force=True)
+    _, archive_path, _ = find_backup(project_id, metadata["id"])
+    return FileResponse(archive_path, media_type="application/zip", filename=f"{metadata['project_name']}_{metadata['id']}.storyzip")
 
 
 @app.post("/api/projects/restore")
