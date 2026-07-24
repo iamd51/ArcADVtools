@@ -1437,15 +1437,284 @@ def export_payload(session: Session, project_id: str) -> dict[str, Any]:
 
 
 def offline_html(data: dict[str, Any]) -> str:
+    """Render a portable reader with an interactive, dependency-free SVG route map."""
     encoded = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     title = html.escape(data["project"]["name"])
-    return f'''<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}｜劇情開發版</title><style>
-*{{box-sizing:border-box}}body{{margin:0;font-family:system-ui,"Microsoft JhengHei",sans-serif;color:#172033;background:#f4f7fb}}header{{height:64px;background:#fff;border-bottom:1px solid #dbe3ec;display:flex;align-items:center;padding:0 24px;gap:14px;position:sticky;top:0;z-index:3}}header strong{{font-size:18px}}header span{{color:#657286;font-size:12px}}header input{{margin-left:auto;width:280px;border:1px solid #d8e1eb;border-radius:7px;padding:9px 12px}}main{{display:grid;grid-template-columns:270px 1fr;min-height:calc(100vh - 64px)}}aside{{background:#fff;border-right:1px solid #dbe3ec;padding:16px;position:sticky;top:64px;height:calc(100vh - 64px);overflow:auto}}aside h2{{font-size:12px;margin:0 0 12px;color:#64748b}}.node-link{{width:100%;text-align:left;border:0;background:none;padding:8px;border-radius:5px;cursor:pointer;font-size:12px;display:flex;gap:8px}}.node-link:hover,.node-link.active{{background:#eaf3ff;color:#176fe5}}.node-link b{{width:48px}}section{{padding:32px 5vw 80px;max-width:1100px}}.hero{{display:grid;grid-template-columns:1fr minmax(260px,460px);gap:28px;align-items:start}}.eyebrow{{color:#176fe5;font-weight:700;font-size:12px}}h1{{font-size:30px;margin:9px 0}}.summary{{font-size:16px;line-height:1.75;color:#465266}}.cover{{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;box-shadow:0 12px 35px #1a2e4a22}}.meta{{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}}.meta span{{background:#fff;border:1px solid #dbe3ec;border-radius:5px;padding:7px 10px;font-size:11px}}article{{background:#fff;border:1px solid #dde5ed;border-radius:9px;margin-top:16px;padding:20px}}article h2{{font-size:14px;margin:0 0 12px}}article p{{white-space:pre-wrap;line-height:1.9;font-family:"PMingLiU",serif}}.document-body{{font-family:"PMingLiU",serif;line-height:1.9}}.document-body img{{display:block;max-width:100%;max-height:620px;margin:14px auto;border-radius:7px}}.document-body figure{{margin:16px 0}}.document-body figcaption{{text-align:center;color:#687386;font-size:12px}}table{{border-collapse:collapse;width:100%;font-size:11px}}th,td{{border:1px solid #dfe5ec;padding:8px;text-align:left}}th{{background:#f5f7fa}}@media(max-width:720px){{main{{grid-template-columns:1fr}}aside{{display:none}}section{{padding:22px}}.hero{{grid-template-columns:1fr}}header input{{width:140px}}}}
-</style></head><body><header><strong>{title}</strong><span>離線開發版｜匯出 {html.escape(data['exported_at'])}</span><input id="search" placeholder="搜尋節點"></header><main><aside><h2>專案節點</h2><div id="nav"></div></aside><section id="content"></section></main><script>window.__PROJECT_DATA__={encoded};
-const D=window.__PROJECT_DATA__,nav=document.querySelector('#nav'),content=document.querySelector('#content'),search=document.querySelector('#search');
-function renderNav(q=''){{nav.innerHTML='';D.nodes.filter(n=>(n.readable_id+' '+n.title+' '+n.summary).toLowerCase().includes(q.toLowerCase())).forEach(n=>{{const b=document.createElement('button');b.className='node-link';b.innerHTML='<b>'+n.readable_id+'</b><span>'+n.title+'</span>';b.onclick=()=>location.hash='#/node/'+n.id;nav.appendChild(b)}})}}
-function render(){{const id=location.hash.split('/').pop(),n=D.nodes.find(x=>x.id===id)||D.nodes[0];if(!n)return;document.querySelectorAll('.node-link').forEach(x=>x.classList.toggle('active',x.textContent.includes(n.readable_id)));content.innerHTML=`<div class="hero"><div><span class="eyebrow">${{n.readable_id}} · ${{n.type_label}}</span><h1>${{n.title}}</h1><p class="summary">${{n.summary}}</p><div class="meta"><span>狀態｜${{n.status}}</span><span>地點｜${{n.location||'未設定'}}</span><span>時間｜${{n.time||'未設定'}}</span><span>人物｜${{n.characters||'未設定'}}</span></div></div>${{n.cover_url?`<img class="cover" src="${{n.cover_url}}">`:''}}</div><article><h2>場景目的</h2><p>${{n.purpose||'尚未填寫'}}</p></article>${{n.variable_effects.length?`<article><h2>流程與旗標變更</h2><table><thead><tr><th>時機</th><th>變數</th><th>操作</th><th>值</th></tr></thead><tbody>${{n.variable_effects.map(r=>`<tr><td>${{r.timing==='enter'?'進入節點':'完成節點'}}</td><td>${{r.variable_name}}</td><td>${{r.operation}}</td><td>${{r.value||'—'}}</td></tr>`).join('')}}</tbody></table></article>`:''}}<article><h2>劇情正文</h2><div class="document-body">${{n.document_html||'<p>尚未撰寫正文</p>'}}</div></article><article><h2>開發腳本</h2>${{n.scripts.length?`<table><thead><tr><th>行</th><th>類型</th><th>角色</th><th>內容</th><th>背景</th><th>音效</th></tr></thead><tbody>${{n.scripts.map((r,i)=>`<tr><td>${{i+1}}</td><td>${{r.block_type}}</td><td>${{r.speaker}}</td><td>${{r.text}}</td><td>${{r.background}}</td><td>${{r.sound}}</td></tr>`).join('')}}</tbody></table>`:'尚無開發腳本'}}</article>${{n.attachments.length?`<article><h2>附件</h2>${{n.attachments.map(a=>`<p><a download="${{a.name}}" href="${{a.data_url}}">下載 ${{a.name}}</a> · ${{Math.ceil(a.size/1024)}} KB</p>`).join('')}}</article>`:''}}`}};
-search.oninput=e=>renderNav(e.target.value);window.onhashchange=render;renderNav();render();</script></body></html>'''
+    exported_at = html.escape(data["exported_at"])
+    template = """<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>__ARCADV_TITLE__｜劇情開發版</title>
+  <style>
+    *{box-sizing:border-box}
+    :root{color-scheme:light;--blue:#176fe5;--ink:#172033;--muted:#657286;--line:#dbe3ec;--surface:#fff;--page:#f4f7fb}
+    body{margin:0;font-family:system-ui,"Microsoft JhengHei",sans-serif;color:var(--ink);background:var(--page)}
+    header{height:64px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 24px;gap:14px;position:sticky;top:0;z-index:3}
+    header strong{font-size:18px;white-space:nowrap}header>span{color:var(--muted);font-size:12px;white-space:nowrap}
+    .view-switch{display:flex;gap:4px;padding:3px;border:1px solid var(--line);background:#f7f9fc;border-radius:8px}
+    .view-switch button,.map-toolbar button{border:0;background:transparent;color:#42516a;border-radius:5px;padding:7px 10px;cursor:pointer;font-weight:600}
+    .view-switch button:hover,.map-toolbar button:hover{background:#eaf3ff;color:var(--blue)}
+    .view-switch button.active{background:var(--blue);color:#fff}
+    header input{margin-left:auto;width:260px;border:1px solid #d8e1eb;border-radius:7px;padding:9px 12px}
+    main{display:grid;grid-template-columns:270px minmax(0,1fr);min-height:calc(100vh - 64px)}
+    aside{background:#fff;border-right:1px solid var(--line);padding:16px;position:sticky;top:64px;height:calc(100vh - 64px);overflow:auto}
+    aside h2{font-size:12px;margin:0 0 12px;color:#64748b}
+    .map-link,.node-link{width:100%;text-align:left;border:0;background:none;padding:9px;border-radius:6px;cursor:pointer;font-size:12px;display:flex;gap:8px;align-items:center}
+    .map-link{margin-bottom:8px;border:1px solid #d9e7fa;color:#175faa;font-weight:700;background:#f6faff}
+    .map-link:hover,.map-link.active,.node-link:hover,.node-link.active{background:#eaf3ff;color:var(--blue)}
+    .node-link b{width:50px;flex:none}.node-link span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #content{padding:32px 5vw 80px;min-width:0}.node-content{max-width:1100px;margin:auto}
+    .hero{display:grid;grid-template-columns:1fr minmax(260px,460px);gap:28px;align-items:start}
+    .eyebrow{color:var(--blue);font-weight:700;font-size:12px}h1{font-size:30px;margin:9px 0}
+    .summary{font-size:16px;line-height:1.75;color:#465266}.cover{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;box-shadow:0 12px 35px #1a2e4a22}
+    .meta{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.meta span{background:#fff;border:1px solid var(--line);border-radius:5px;padding:7px 10px;font-size:11px}
+    article{background:#fff;border:1px solid #dde5ed;border-radius:9px;margin-top:16px;padding:20px}article h2{font-size:14px;margin:0 0 12px}
+    article p{white-space:pre-wrap;line-height:1.9;font-family:"PMingLiU",serif}.document-body{font-family:"PMingLiU",serif;line-height:1.9}
+    .document-body img{display:block;max-width:100%;max-height:620px;margin:14px auto;border-radius:7px}.document-body figure{margin:16px 0}.document-body figcaption{text-align:center;color:#687386;font-size:12px}
+    table{border-collapse:collapse;width:100%;font-size:11px}th,td{border:1px solid #dfe5ec;padding:8px;text-align:left}th{background:#f5f7fa}
+    .map-page{max-width:none;margin:-12px -2.5vw 0}.map-heading{display:flex;justify-content:space-between;align-items:end;gap:20px;margin-bottom:16px}
+    .map-heading h1{margin:0 0 4px}.map-heading p{margin:0;color:var(--muted);font-size:13px}.map-stats{display:flex;gap:8px}
+    .map-stats span{background:#fff;border:1px solid var(--line);border-radius:7px;padding:7px 10px;color:#526075;font-size:11px;white-space:nowrap}
+    .map-shell{background:#fff;border:1px solid var(--line);border-radius:11px;overflow:hidden;box-shadow:0 10px 35px #29425d12}
+    .map-toolbar{height:48px;display:flex;align-items:center;gap:4px;padding:0 10px;border-bottom:1px solid var(--line);background:#fbfcfe}
+    .map-toolbar span{margin-left:auto;color:#718096;font-size:11px}.map-toolbar button{border:1px solid #dce4ed;background:#fff;padding:6px 10px}
+    .map-viewport{height:calc(100vh - 210px);min-height:480px;overflow:hidden;background-color:#fbfcfe;background-image:linear-gradient(#e9eef5 1px,transparent 1px),linear-gradient(90deg,#e9eef5 1px,transparent 1px);background-size:24px 24px}
+    .map-viewport svg{display:block;width:100%;height:100%;cursor:grab;touch-action:none;user-select:none}.map-viewport svg.dragging{cursor:grabbing}
+    .route-edge{fill:none;stroke:#8795a8;stroke-width:2}.route-edge.condition{stroke:#d38a13;stroke-dasharray:7 5}.route-edge-label rect{fill:#fff;stroke:#d6dee8}.route-edge-label text{font-size:11px;fill:#526075;text-anchor:middle}
+    .route-node{cursor:pointer;outline:none}.route-node .node-card{fill:#fff;stroke-width:2;filter:drop-shadow(0 5px 9px #243b5320)}
+    .route-node:hover .node-card,.route-node:focus .node-card{stroke-width:3;filter:drop-shadow(0 8px 13px #176fe535)}
+    .route-node .node-id{font-size:11px;font-weight:700}.route-node .node-title{font-size:14px;font-weight:700;fill:#172033}.route-node .node-summary{font-size:10px;fill:#657286}
+    .route-node .node-status{font-size:9px;fill:#fff;text-anchor:middle;font-weight:700}.route-node .node-cover{clip-path:inset(0 round 5px)}
+    .empty-map{display:grid;place-items:center;height:100%;color:#718096;text-align:center}
+    @media(max-width:900px){header>span{display:none}.map-page{margin:-12px -3vw 0}.map-heading{align-items:start}.map-stats{display:none}}
+    @media(max-width:720px){header{height:auto;min-height:64px;flex-wrap:wrap;padding:10px 14px;gap:8px}header input{order:3;width:100%}main{grid-template-columns:1fr;min-height:calc(100vh - 104px)}aside{display:none}#content{padding:22px}.hero{grid-template-columns:1fr}.map-page{margin:0}.map-viewport{height:65vh;min-height:420px}.map-toolbar span{display:none}}
+  </style>
+</head>
+<body>
+  <header>
+    <strong>__ARCADV_TITLE__</strong>
+    <span>離線開發版｜匯出 __ARCADV_EXPORTED_AT__</span>
+    <nav class="view-switch" aria-label="檢視模式">
+      <button id="mapViewButton" type="button">路線圖</button>
+      <button id="nodeViewButton" type="button">節點內容</button>
+    </nav>
+    <input id="search" placeholder="搜尋節點" aria-label="搜尋節點">
+  </header>
+  <main>
+    <aside>
+      <h2>專案節點</h2>
+      <button class="map-link" id="mapLink" type="button"><span>⌘</span><span>劇情路線總覽</span></button>
+      <div id="nav"></div>
+    </aside>
+    <section id="content"></section>
+  </main>
+  <script>
+    window.__PROJECT_DATA__=__ARCADV_PROJECT_DATA__;
+    const D=window.__PROJECT_DATA__;
+    const nav=document.querySelector('#nav');
+    const content=document.querySelector('#content');
+    const search=document.querySelector('#search');
+    const mapLink=document.querySelector('#mapLink');
+    const mapViewButton=document.querySelector('#mapViewButton');
+    const nodeViewButton=document.querySelector('#nodeViewButton');
+    const SVG_NS='http://www.w3.org/2000/svg';
+    const NODE_W=220;
+    const NODE_H=132;
+    const typeColors={normal:'#2774d8',condition:'#d18a0b',ending:'#d34747',item:'#8b5fc6',quest:'#6f56cf',note:'#718096',jump:'#327f98',random:'#bd5c9b',parallel:'#3b8f61',info:'#718096'};
+    const statusLabels={draft:'草稿',in_progress:'進行中',review:'待確認',final:'已定稿'};
+    const chapterOrder=new Map((D.chapters||[]).map(function(chapter,index){return [chapter.id,Number.isFinite(chapter.sort_order)?chapter.sort_order:index]}));
+    const orderedNodes=[...(D.nodes||[])].sort(function(a,b){return (chapterOrder.get(a.chapter_id)||0)-(chapterOrder.get(b.chapter_id)||0)||String(a.readable_id).localeCompare(String(b.readable_id))});
+    let mapState=null;
+
+    function esc(value){
+      return String(value==null?'':value).replace(/[&<>"']/g,function(character){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]});
+    }
+    function short(value,length){const text=String(value||'');return text.length>length?text.slice(0,length-1)+'…':text}
+    function goMap(){if(location.hash==='#/map')render();else location.hash='#/map'}
+    function goNode(id){location.hash='#/node/'+encodeURIComponent(id)}
+    function renderNav(query){
+      const normalized=String(query||'').trim().toLowerCase();
+      nav.innerHTML='';
+      orderedNodes.filter(function(node){
+        return (node.readable_id+' '+node.title+' '+node.summary+' '+node.location+' '+node.characters).toLowerCase().includes(normalized);
+      }).forEach(function(node){
+        const button=document.createElement('button');
+        const id=document.createElement('b');
+        const title=document.createElement('span');
+        button.type='button';
+        button.className='node-link';
+        button.dataset.nodeId=node.id;
+        id.textContent=node.readable_id;
+        title.textContent=node.title;
+        button.append(id,title);
+        button.onclick=function(){goNode(node.id)};
+        nav.appendChild(button);
+      });
+    }
+    function svgElement(tag,attributes,text){
+      const element=document.createElementNS(SVG_NS,tag);
+      Object.entries(attributes||{}).forEach(function(entry){element.setAttribute(entry[0],String(entry[1]))});
+      if(text!=null)element.textContent=text;
+      return element;
+    }
+    function nodePositions(){
+      const positions=new Map();
+      orderedNodes.forEach(function(node,index){
+        let x=Number(node.position_x);
+        let y=Number(node.position_y);
+        if(!Number.isFinite(x)||!Number.isFinite(y)){x=(index%4)*300;y=Math.floor(index/4)*210}
+        positions.set(node.id,{x:x,y:y});
+      });
+      return positions;
+    }
+    function setMapView(){
+      if(mapState)mapState.svg.setAttribute('viewBox',[mapState.x,mapState.y,mapState.width,mapState.height].join(' '));
+    }
+    function fitMap(){
+      if(!mapState)return;
+      mapState.x=mapState.bounds.x;
+      mapState.y=mapState.bounds.y;
+      mapState.width=mapState.bounds.width;
+      mapState.height=mapState.bounds.height;
+      setMapView();
+    }
+    function zoomMap(factor,anchorX,anchorY){
+      if(!mapState)return;
+      const nextWidth=Math.max(320,Math.min(mapState.bounds.width*2.5,mapState.width*factor));
+      const ratio=nextWidth/mapState.width;
+      const nextHeight=mapState.height*ratio;
+      const centerX=anchorX==null?mapState.x+mapState.width/2:anchorX;
+      const centerY=anchorY==null?mapState.y+mapState.height/2:anchorY;
+      mapState.x=centerX-(centerX-mapState.x)*ratio;
+      mapState.y=centerY-(centerY-mapState.y)*ratio;
+      mapState.width=nextWidth;
+      mapState.height=nextHeight;
+      setMapView();
+    }
+    function renderRouteMap(){
+      mapState=null;
+      content.innerHTML='<div class="map-page"><div class="map-heading"><div><h1>劇情路線總覽</h1><p>拖曳空白處移動畫布、滾輪縮放；點擊節點即可閱讀完整內容。</p></div><div class="map-stats"><span>'+orderedNodes.length+' 個節點</span><span>'+(D.edges||[]).length+' 條連線</span><span>'+(D.chapters||[]).length+' 個章節</span></div></div><div class="map-shell"><div class="map-toolbar"><button type="button" data-action="zoom-in" title="放大">＋</button><button type="button" data-action="zoom-out" title="縮小">－</button><button type="button" data-action="fit">顯示全部</button><span>所有內容均包含在此 HTML，無需網路連線</span></div><div class="map-viewport" id="mapViewport"></div></div></div>';
+      const viewport=document.querySelector('#mapViewport');
+      if(!orderedNodes.length){viewport.innerHTML='<div class="empty-map"><div><strong>目前沒有節點</strong><p>回到敘事工坊新增節點後再重新匯出。</p></div></div>';return}
+      const positions=nodePositions();
+      const xs=Array.from(positions.values()).map(function(position){return position.x});
+      const ys=Array.from(positions.values()).map(function(position){return position.y});
+      const padding=100;
+      const bounds={x:Math.min.apply(null,xs)-padding,y:Math.min.apply(null,ys)-padding,width:Math.max(640,Math.max.apply(null,xs)-Math.min.apply(null,xs)+NODE_W+padding*2),height:Math.max(480,Math.max.apply(null,ys)-Math.min.apply(null,ys)+NODE_H+padding*2)};
+      const svg=svgElement('svg',{role:'img','aria-label':'劇情節點路線圖',preserveAspectRatio:'xMidYMid meet'});
+      const defs=svgElement('defs');
+      const marker=svgElement('marker',{id:'routeArrow',markerWidth:8,markerHeight:8,refX:7,refY:4,orient:'auto',markerUnits:'strokeWidth'});
+      marker.appendChild(svgElement('path',{d:'M 0 0 L 8 4 L 0 8 z',fill:'#8795a8'}));
+      defs.appendChild(marker);
+      svg.appendChild(defs);
+      const edgeLayer=svgElement('g',{'aria-hidden':'true'});
+      const nodeLayer=svgElement('g');
+      svg.append(edgeLayer,nodeLayer);
+      (D.edges||[]).forEach(function(edge){
+        const source=positions.get(edge.source_node_id);
+        const target=positions.get(edge.target_node_id);
+        if(!source||!target)return;
+        const sourceX=source.x+NODE_W;
+        const sourceY=source.y+NODE_H/2;
+        const targetX=target.x;
+        const targetY=target.y+NODE_H/2;
+        const bend=Math.max(75,Math.abs(targetX-sourceX)*0.45);
+        edgeLayer.appendChild(svgElement('path',{class:'route-edge '+(edge.edge_type==='condition'?'condition':''),d:'M '+sourceX+' '+sourceY+' C '+(sourceX+bend)+' '+sourceY+', '+(targetX-bend)+' '+targetY+', '+targetX+' '+targetY,'marker-end':'url(#routeArrow)'}));
+        const label=edge.label||edge.condition_expression;
+        if(label){
+          const centerX=(sourceX+targetX)/2;
+          const centerY=(sourceY+targetY)/2-8;
+          const width=Math.min(150,Math.max(42,String(label).length*12+16));
+          const group=svgElement('g',{class:'route-edge-label'});
+          group.append(svgElement('rect',{x:centerX-width/2,y:centerY-13,width:width,height:22,rx:5}),svgElement('text',{x:centerX,y:centerY+2},short(label,11)));
+          edgeLayer.appendChild(group);
+        }
+      });
+      orderedNodes.forEach(function(node){
+        const position=positions.get(node.id);
+        const color=typeColors[node.node_type]||typeColors.normal;
+        const group=svgElement('g',{class:'route-node',transform:'translate('+position.x+' '+position.y+')',tabindex:0,role:'button','aria-label':node.readable_id+' '+node.title});
+        group.appendChild(svgElement('rect',{class:'node-card',x:0,y:0,width:NODE_W,height:NODE_H,rx:10,stroke:color}));
+        group.appendChild(svgElement('circle',{cx:17,cy:18,r:6,fill:color}));
+        group.appendChild(svgElement('text',{class:'node-id',x:29,y:22,fill:color},node.readable_id+' · '+node.type_label));
+        if(node.cover_url)group.appendChild(svgElement('image',{class:'node-cover',href:node.cover_url,x:12,y:37,width:68,height:80,preserveAspectRatio:'xMidYMid slice'}));
+        const textX=node.cover_url?92:14;
+        group.appendChild(svgElement('text',{class:'node-title',x:textX,y:57},short(node.title,node.cover_url?14:23)));
+        group.appendChild(svgElement('text',{class:'node-summary',x:textX,y:77},short(node.summary||'尚未填寫摘要',node.cover_url?18:30)));
+        group.appendChild(svgElement('text',{class:'node-summary',x:textX,y:94},short(node.location||node.characters||'',node.cover_url?18:30)));
+        const statusText=statusLabels[node.status]||node.status;
+        const badgeWidth=Math.max(38,String(statusText).length*10+12);
+        group.appendChild(svgElement('rect',{x:textX,y:104,width:badgeWidth,height:18,rx:9,fill:color}));
+        group.appendChild(svgElement('text',{class:'node-status',x:textX+badgeWidth/2,y:117},statusText));
+        group.onclick=function(event){event.stopPropagation();goNode(node.id)};
+        group.onkeydown=function(event){if(event.key==='Enter'||event.key===' '){event.preventDefault();goNode(node.id)}};
+        nodeLayer.appendChild(group);
+      });
+      viewport.appendChild(svg);
+      mapState={svg:svg,x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height,bounds:bounds,pointer:null};
+      setMapView();
+      svg.addEventListener('wheel',function(event){
+        event.preventDefault();
+        const rectangle=svg.getBoundingClientRect();
+        const anchorX=mapState.x+(event.clientX-rectangle.left)/rectangle.width*mapState.width;
+        const anchorY=mapState.y+(event.clientY-rectangle.top)/rectangle.height*mapState.height;
+        zoomMap(event.deltaY<0?0.86:1.16,anchorX,anchorY);
+      },{passive:false});
+      svg.addEventListener('pointerdown',function(event){
+        if(event.target.closest&&event.target.closest('.route-node'))return;
+        svg.setPointerCapture(event.pointerId);
+        svg.classList.add('dragging');
+        mapState.pointer={id:event.pointerId,x:event.clientX,y:event.clientY,viewX:mapState.x,viewY:mapState.y};
+      });
+      svg.addEventListener('pointermove',function(event){
+        if(!mapState.pointer||mapState.pointer.id!==event.pointerId)return;
+        const rectangle=svg.getBoundingClientRect();
+        mapState.x=mapState.pointer.viewX-(event.clientX-mapState.pointer.x)/rectangle.width*mapState.width;
+        mapState.y=mapState.pointer.viewY-(event.clientY-mapState.pointer.y)/rectangle.height*mapState.height;
+        setMapView();
+      });
+      function endPan(event){
+        if(mapState&&mapState.pointer&&mapState.pointer.id===event.pointerId){mapState.pointer=null;svg.classList.remove('dragging')}
+      }
+      svg.addEventListener('pointerup',endPan);
+      svg.addEventListener('pointercancel',endPan);
+      document.querySelector('[data-action="zoom-in"]').onclick=function(){zoomMap(0.82)};
+      document.querySelector('[data-action="zoom-out"]').onclick=function(){zoomMap(1.22)};
+      document.querySelector('[data-action="fit"]').onclick=fitMap;
+    }
+    function renderNode(node){
+      if(!node){content.innerHTML='<div class="node-content"><article><h2>找不到節點</h2><p>此節點可能已被刪除。</p></article></div>';return}
+      const effects=node.variable_effects&&node.variable_effects.length?'<article><h2>流程與旗標變更</h2><table><thead><tr><th>時機</th><th>變數</th><th>操作</th><th>值</th></tr></thead><tbody>'+node.variable_effects.map(function(row){return '<tr><td>'+(row.timing==='enter'?'進入節點':'完成節點')+'</td><td>'+esc(row.variable_name)+'</td><td>'+esc(row.operation)+'</td><td>'+esc(row.value||'—')+'</td></tr>'}).join('')+'</tbody></table></article>':'';
+      const scripts=node.scripts&&node.scripts.length?'<table><thead><tr><th>行</th><th>類型</th><th>角色</th><th>內容</th><th>背景</th><th>音效</th></tr></thead><tbody>'+node.scripts.map(function(row,index){return '<tr><td>'+(index+1)+'</td><td>'+esc(row.block_type)+'</td><td>'+esc(row.speaker)+'</td><td>'+esc(row.text)+'</td><td>'+esc(row.background)+'</td><td>'+esc(row.sound)+'</td></tr>'}).join('')+'</tbody></table>':'尚無開發腳本';
+      const attachments=node.attachments&&node.attachments.length?'<article><h2>附件</h2>'+node.attachments.map(function(attachment){return '<p><a download="'+esc(attachment.name)+'" href="'+esc(attachment.data_url)+'">下載 '+esc(attachment.name)+'</a> · '+Math.ceil(attachment.size/1024)+' KB</p>'}).join('')+'</article>':'';
+      content.innerHTML='<div class="node-content"><div class="hero"><div><span class="eyebrow">'+esc(node.readable_id)+' · '+esc(node.type_label)+'</span><h1>'+esc(node.title)+'</h1><p class="summary">'+esc(node.summary)+'</p><div class="meta"><span>狀態｜'+esc(statusLabels[node.status]||node.status)+'</span><span>地點｜'+esc(node.location||'未設定')+'</span><span>時間｜'+esc(node.time||'未設定')+'</span><span>人物｜'+esc(node.characters||'未設定')+'</span></div></div>'+(node.cover_url?'<img class="cover" src="'+esc(node.cover_url)+'" alt="'+esc(node.title)+'">':'')+'</div><article><h2>場景目的</h2><p>'+esc(node.purpose||'尚未填寫')+'</p></article>'+effects+'<article><h2>劇情正文</h2><div class="document-body">'+(node.document_html||'<p>尚未撰寫正文</p>')+'</div></article><article><h2>開發腳本</h2>'+scripts+'</article>'+attachments+'</div>';
+    }
+    function render(){
+      const route=location.hash||'#/map';
+      const isMap=route==='#/map'||route==='#'||route==='';
+      mapViewButton.classList.toggle('active',isMap);
+      nodeViewButton.classList.toggle('active',!isMap);
+      mapLink.classList.toggle('active',isMap);
+      document.querySelectorAll('.node-link').forEach(function(element){element.classList.remove('active')});
+      if(isMap){renderRouteMap();return}
+      const id=decodeURIComponent(route.split('/').pop()||'');
+      const node=D.nodes.find(function(item){return item.id===id})||D.nodes[0];
+      document.querySelectorAll('.node-link').forEach(function(element){element.classList.toggle('active',Boolean(node)&&element.dataset.nodeId===node.id)});
+      renderNode(node);
+    }
+    search.oninput=function(event){renderNav(event.target.value)};
+    mapLink.onclick=goMap;
+    mapViewButton.onclick=goMap;
+    nodeViewButton.onclick=function(){if(orderedNodes.length)goNode(orderedNodes[0].id)};
+    window.onhashchange=render;
+    renderNav();
+    if(!location.hash)location.hash='#/map';else render();
+  </script>
+</body>
+</html>"""
+    return template.replace("__ARCADV_TITLE__", title).replace("__ARCADV_EXPORTED_AT__", exported_at).replace("__ARCADV_PROJECT_DATA__", encoded)
 
 
 def printable_html(data: dict[str, Any]) -> str:
