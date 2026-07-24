@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { createProjectBackup, fetchBackupSettings } from './api'
 import { BottomEditor } from './components/BottomEditor'
 import { Inspector } from './components/Inspector'
 import { LeftSidebar } from './components/LeftSidebar'
@@ -20,8 +21,40 @@ export default function App() {
   const duplicateSelected = useStoryStore((state) => state.duplicateSelected)
   const workspaceView = useStoryStore((state) => state.workspaceView)
   const closeNodePage = useStoryStore((state) => state.closeNodePage)
+  const forceSave = useStoryStore((state) => state.forceSave)
 
   useEffect(() => { void load() }, [load])
+
+  useEffect(() => {
+    const projectId = graph?.project.id
+    if (!projectId) return
+    let active = true
+    let running = false
+    const backup = async () => {
+      if (!active || running) return
+      running = true
+      try {
+        const settings = await fetchBackupSettings()
+        if (!settings.enabled) return
+        await forceSave()
+        await createProjectBackup(projectId, 'automatic', false)
+      } catch {
+        // Auto backup retries on the next minute without interrupting writing.
+      } finally {
+        running = false
+      }
+    }
+    const firstBackup = window.setTimeout(() => void backup(), 8000)
+    const interval = window.setInterval(() => void backup(), 60_000)
+    const handleVisibility = () => { if (document.visibilityState === 'hidden') void backup() }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      active = false
+      window.clearTimeout(firstBackup)
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [forceSave, graph?.project.id])
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {

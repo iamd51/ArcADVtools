@@ -20,6 +20,7 @@ __pycache__/
 figma-publish/*
 projects/*
 restored-projects/*
+backups/*
 api.log
 api-error.log
 web.log

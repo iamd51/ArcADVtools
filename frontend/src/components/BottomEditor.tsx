@@ -38,20 +38,20 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   selectedNodeIdRef.current = selectedNodeId
   const node = graph?.nodes.find((item) => item.id === selectedNodeId)
 
-  const flushDocument = () => {
+  const flushDocument = async () => {
     if (documentTimer.current) clearTimeout(documentTimer.current)
     documentTimer.current = undefined
     const snapshot = documentSnapshot.current
     documentSnapshot.current = null
-    if (snapshot) void saveDocument(snapshot.nodeId, snapshot.json, snapshot.text)
+    if (snapshot) await saveDocument(snapshot.nodeId, snapshot.json, snapshot.text)
   }
 
-  const flushScripts = () => {
+  const flushScripts = async () => {
     if (scriptTimer.current) clearTimeout(scriptTimer.current)
     scriptTimer.current = undefined
     const snapshot = scriptSnapshot.current
     scriptSnapshot.current = null
-    if (snapshot) void saveScripts(snapshot.nodeId, snapshot.blocks)
+    if (snapshot) await saveScripts(snapshot.nodeId, snapshot.blocks)
   }
 
   const editor = useEditor({
@@ -73,14 +73,14 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
       if (!activeNodeId) return
       if (documentTimer.current) clearTimeout(documentTimer.current)
       documentSnapshot.current = { nodeId: activeNodeId, json: activeEditor.getJSON() as Record<string, unknown>, text }
-      documentTimer.current = setTimeout(flushDocument, 700)
+      documentTimer.current = setTimeout(() => void flushDocument(), 700)
     },
   })
 
   useEffect(() => {
     if (!selectedNodeId || !editor) return
-    flushDocument()
-    flushScripts()
+    void flushDocument()
+    void flushScripts()
     let current = true
     setLoading(true)
     Promise.all([fetchDocument(selectedNodeId), fetchScripts(selectedNodeId)]).then(([document, blocks]) => {
@@ -93,10 +93,19 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     })
     return () => {
       current = false
-      flushDocument()
-      flushScripts()
+      void flushDocument()
+      void flushScripts()
     }
   }, [selectedNodeId, graph?.project.id, editor])
+
+  useEffect(() => {
+    const flushForSave = (event: Event) => {
+      const detail = (event as CustomEvent<{ promises: Promise<void>[] }>).detail
+      detail?.promises.push(flushDocument(), flushScripts())
+    }
+    window.addEventListener('arcnote:flush-editors', flushForSave)
+    return () => window.removeEventListener('arcnote:flush-editors', flushForSave)
+  }, [])
 
   useEffect(() => {
     if (activeTab !== 'assets') return
@@ -109,7 +118,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     if (!selectedNodeId) return
     if (scriptTimer.current) clearTimeout(scriptTimer.current)
     scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next }
-    scriptTimer.current = setTimeout(flushScripts, 650)
+    scriptTimer.current = setTimeout(() => void flushScripts(), 650)
   }
 
   const addScript = () => {
@@ -120,7 +129,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     }]
     setScripts(next)
     scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next }
-    flushScripts()
+    void flushScripts()
   }
 
   const deleteScript = (id: string) => {
@@ -129,7 +138,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     setScripts(next)
     setExpandedScriptId(null)
     scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next }
-    flushScripts()
+    void flushScripts()
   }
 
   const openLinkPanel = () => {

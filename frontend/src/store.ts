@@ -300,6 +300,9 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     }, 500))
   },
   forceSave: async () => {
+    const editorFlushes: Promise<void>[] = []
+    window.dispatchEvent(new CustomEvent('arcnote:flush-editors', { detail: { promises: editorFlushes } }))
+    await Promise.allSettled(editorFlushes)
     const graph = get().graph
     if (!graph) return
     if (saveTimer) clearTimeout(saveTimer)
