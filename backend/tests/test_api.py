@@ -377,6 +377,66 @@ def test_storyzip_backup_and_safe_restore():
     shutil.rmtree(restored_path)
 
 
+def test_automatic_backup_settings_history_and_in_place_restore(tmp_path, monkeypatch):
+    backup_root = tmp_path / "backups"
+    monkeypatch.setattr(main_module, "BACKUPS_ROOT", backup_root)
+    monkeypatch.setattr(main_module, "BACKUP_SETTINGS_FILE", tmp_path / "backup-settings.json")
+    monkeypatch.setattr(main_module, "PROJECT_REGISTRY_FILE", tmp_path / "project-registry.json")
+
+    defaults = client.get("/api/backup-settings")
+    assert defaults.status_code == 200
+    assert defaults.json()["enabled"] is True
+    assert defaults.json()["interval_minutes"] == 10
+    assert client.put("/api/backup-settings", json={"enabled": True, "interval_minutes": 1, "retention_count": 20}).status_code == 400
+    saved_settings = client.put("/api/backup-settings", json={"enabled": True, "interval_minutes": 5, "retention_count": 3})
+    assert saved_settings.status_code == 200
+    assert saved_settings.json()["retention_count"] == 3
+
+    created_path = None
+    try:
+        created = client.post("/api/projects", json={"name": "備份復原驗收", "template": "blank", "parent_path": str(tmp_path)})
+        assert created.status_code == 200
+        project_id = created.json()["id"]
+        created_path = Path(created.json()["path"])
+        original_graph = client.get(f"/api/projects/{project_id}/graph").json()
+        node = original_graph["nodes"][0]
+
+        first = client.post(f"/api/projects/{project_id}/backups?reason=automatic&force=false")
+        assert first.status_code == 200
+        assert first.json()["created"] is True
+        duplicate = client.post(f"/api/projects/{project_id}/backups?reason=automatic&force=false")
+        assert duplicate.status_code == 200
+        assert duplicate.json()["created"] is False
+        assert duplicate.json()["id"] == first.json()["id"]
+
+        changed = {**node, "title": "這段內容之後要復原"}
+        assert client.patch(f"/api/nodes/{node['id']}", json=changed).status_code == 200
+        manual = client.post(f"/api/projects/{project_id}/backups?reason=manual&force=true")
+        assert manual.status_code == 200
+        history = client.get(f"/api/projects/{project_id}/backups")
+        assert history.status_code == 200
+        assert len(history.json()) == 2
+        download = client.get(first.json()["download_url"])
+        assert download.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+            assert {"manifest.json", "project.db"}.issubset(set(archive.namelist()))
+
+        restored = client.post(f"/api/projects/{project_id}/backups/{first.json()['id']}/restore")
+        assert restored.status_code == 200
+        restored_graph = client.get(f"/api/projects/{project_id}/graph").json()
+        assert restored_graph["nodes"][0]["title"] == node["title"]
+        assert restored.json()["safety_backup_id"]
+        assert len(client.get(f"/api/projects/{project_id}/backups").json()) == 3
+
+        deleted = client.delete(f"/api/projects/{project_id}/backups/{manual.json()['id']}")
+        assert deleted.status_code == 200
+        assert len(client.get(f"/api/projects/{project_id}/backups").json()) == 2
+    finally:
+        client.post("/api/projects/project-yumachi/open")
+        if created_path and created_path.is_dir():
+            shutil.rmtree(created_path)
+
+
 def test_create_template_project_switch_and_return_to_sample():
     for stale in PROJECTS_ROOT.glob("自動測試專案*.storyproject"):
         assert PROJECTS_ROOT.resolve() in stale.resolve().parents
