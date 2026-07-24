@@ -94,6 +94,7 @@ export function LeftSidebar() {
   const editChapter = useStoryStore((state) => state.editChapter)
   const deleteChapter = useStoryStore((state) => state.deleteChapter)
   const moveChapter = useStoryStore((state) => state.moveChapter)
+  const openNodePage = useStoryStore((state) => state.openNodePage)
   const addCharacter = useStoryStore((state) => state.addCharacter)
   const editCharacter = useStoryStore((state) => state.editCharacter)
   const deleteCharacter = useStoryStore((state) => state.deleteCharacter)
@@ -164,7 +165,7 @@ export function LeftSidebar() {
                   <div className="chapter-actions"><button disabled={chapterIndex === 0} title="上移" onClick={() => void moveChapter(chapter.id, -1)}><ArrowUp size={12} /></button><button disabled={chapterIndex === graph.chapters.length - 1} title="下移" onClick={() => void moveChapter(chapter.id, 1)}><ArrowDown size={12} /></button><button title="重新命名" onClick={() => beginEditChapter(chapter.id, chapter.title)}><Pencil size={12} /></button><button title="刪除章節" onClick={() => void removeChapterRow(chapter.id)}><Trash2 size={12} /></button></div>
                 </div>
                 {isOpen && chapterNodes.map((node) => (
-                  <button key={node.id} className={`tree-node ${selectedNodeId === node.id ? 'active' : ''}`} onClick={() => selectNode(node.id)}><Circle size={12} className={`type-${node.node_type}`} /><span className="tree-id">{node.readable_id}</span><span>{node.title}</span></button>
+                  <button key={node.id} className={`tree-node ${selectedNodeId === node.id ? 'active' : ''}`} title="按兩下開啟完整編輯頁面" onClick={() => selectNode(node.id)} onDoubleClick={() => openNodePage(node.id)}><Circle size={12} className={`type-${node.node_type}`} /><span className="tree-id">{node.readable_id}</span><span>{node.title}</span></button>
                 ))}
               </div>
             )
