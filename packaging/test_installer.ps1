@@ -37,7 +37,7 @@ try {
         Start-Sleep -Milliseconds 150
     }
     if (-not $health -or $health.status -ne 'ok') { throw '安裝版健康檢查逾時。' }
-    $pageStatus = (Invoke-WebRequest 'http://127.0.0.1:47653/' -TimeoutSec 5).StatusCode
+    $pageStatus = (Invoke-WebRequest 'http://127.0.0.1:47653/' -UseBasicParsing -TimeoutSec 5).StatusCode
     $sampleExists = Test-Path -LiteralPath (Join-Path $dataRoot 'sample-project\幽町奇譚.storyproject\project.db')
     $figmaPublish = Invoke-RestMethod -Method Post "http://127.0.0.1:47653/api/projects/$($health.project)/publishes/figma" -TimeoutSec 5
     $figmaLatest = Invoke-RestMethod 'http://127.0.0.1:47653/api/figma/publish/latest' -TimeoutSec 5
