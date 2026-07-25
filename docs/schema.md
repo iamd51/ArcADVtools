@@ -1,0 +1,26 @@
+# 資料庫 Schema 摘要
+
+目前 schema version：`2`；Alembic revision：`0002_variable_effects`。
+
+| 資料表 | 用途 |
+| --- | --- |
+| `projects` | 專案基本資料與設定 |
+| `chapters` | 章節、順序與狀態 |
+| `story_nodes` | 劇情、選項、條件與結局節點 |
+| `story_edges` | 節點連線、標籤與條件 |
+| `node_documents` | Tiptap JSON 與可搜尋純文字 |
+| `script_blocks` | 結構化開發腳本行 |
+| `variables` | 專案變數與旗標 |
+| `variable_effects` | 節點進入／完成時依序套用的變數操作與值 |
+| `assets` | 圖片素材及相對路徑、尺寸、hash |
+| `asset_usages` | 素材引用實體與用途，可反查與整體替換 |
+| `attachments` | 節點一般附件的名稱、相對路徑、大小與 hash |
+
+新專案由 Alembic migration 建立資料表。既有 schema version 1 專案第一次開啟時會原地升級並新增 `variable_effects`；未標記 revision 的舊專案會先核對 version 1 必要資料表，再安全標記為 `0001_initial` 並升級。若缺少必要資料表則拒絕開啟，避免把損壞的資料庫誤判為可升級版本。
+
+開發新 migration：
+
+```powershell
+python -m alembic -c backend/alembic.ini revision --autogenerate -m "change description"
+python -m alembic -c backend/alembic.ini upgrade head
+```

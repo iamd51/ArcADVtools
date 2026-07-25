@@ -1,0 +1,47 @@
+# 架構
+
+## 目標
+
+同一份結構化資料同時支援編劇的大綱與正文、企劃的流程條件，以及開發組的腳本與唯讀交付。主資料永遠留在可搬移的 `.storyproject` 資料夾。
+
+## 執行架構
+
+- `frontend/`：React、TypeScript、Vite、React Flow、Tiptap。
+- `backend/`：FastAPI、SQLAlchemy、SQLite、Pillow、openpyxl。
+- `sample-project/幽町奇譚.storyproject/`：示範專案、素材、輸出與資料庫。
+- `projects/`：預設的新專案位置；使用者也能指定其他磁碟或資料夾，每個專案都有獨立 SQLite、素材、附件與輸出。
+- `.storyplanner-projects.json`：外部專案登錄表，只保存專案 ID 與絕對路徑，不複製專案內容；專案內部資源仍一律使用相對路徑。
+- `templates/`：使用者保存的自訂故事骨架 JSON；與任何單一專案資料庫分離。
+- `backend/desktop.py`：安裝版 production 入口；在 `127.0.0.1:47653` 同時提供 API 與建置後前端，並以 Windows 系統匣管理開啟與結束。
+- `packaging/`：PyInstaller、Inno Setup、程式圖示與可重現的可攜版／安裝版煙霧測試。
+- 前端透過 `/api` 存取後端；Vite 開發伺服器代理到 `127.0.0.1:8000`。
+- production 前端將 React、React Flow、Tiptap／ProseMirror、圖示與其他供應商套件拆成可長期快取的獨立 chunk；素材選擇器以動態 import 延遲到實際開啟時載入。
+- Figma 發佈不使用無法寫入任意圖層的 REST API。後端把最新快照原子寫入本機資料目錄，`figma-plugin/` 接收器再透過 loopback 端點讀取快照，使用 Plugin API 建立或更新可編輯圖層；資料不離開使用者電腦。
+
+## 資料邊界
+
+- SQLite 保存專案、章節、節點、連線、正文、腳本、變數、素材、引用與附件中繼資料。
+- 圖片原檔、網頁版及縮圖保存於專案目錄，資料庫只保存相對路徑。
+- 一般附件保存於 `attachments/`；下載端點會驗證解析後路徑仍在專案目錄內。
+- 節點位置於 drag end 保存；文字欄位以 debounce PATCH 保存。
+- 路線圖節點與連線都由 Zustand 保存選取狀態；連線標籤與條件欄位以 debounce PATCH 保存，Delete 操作經確認後同步刪除。
+- 路線圖顯示密度保存在瀏覽器本機設定，篩選只影響視圖、不修改專案資料；被隱藏節點之間的連線也同步隱藏。
+- 節點複製由單一 transaction 建立新節點，並複製正文、ScriptBlock、VariableEffect 與 AssetUsage；附件不自動複製，避免兩個節點共享同一可刪除檔案。
+- 全專案搜尋由後端統一掃描結構化欄位、正文純文字快取、開發腳本與素材引用，前端只負責 debounce、分組呈現與定位。
+- 所有項目使用穩定字串 ID，顯示名稱更動不影響關聯。
+- 後端一次只持有一個 active project context；切換時會釋放舊 SQLite engine、重建相對路徑並持久記錄上次開啟位置。外部 `.storyproject` 必須通過副檔名、manifest、SQLite 與 project ID 驗證後才會登錄。
+- 每次開啟專案先執行 Alembic migration。舊版但結構完整的資料庫會原地標記基準 revision；缺表的異常資料庫會停止開啟，不以自動建表掩蓋損壞。
+- 自訂模板只保存章節、節點識別碼與類型、畫布位置、路線條件、變數及節點旗標效果。套用時會重新映射所有章節、節點、連線、變數與效果 ID，避免新舊專案產生跨專案身分碰撞；正文、腳本、角色地點、素材與附件不進入模板邊界。
+- 自訂模板 JSON 目前為 format version 2。未標版本的舊模板會逐版原子升級並補上旗標效果陣列；高於應用支援版本的模板只提供檢視與刪除，不允許建立專案。
+
+## 匯出
+
+- HTML：單一 `index.html` 內嵌 CSS、JS 與 JSON，能直接以 `file://` 開啟。
+- XLSX：由相同資料模型產生六張工作表。
+- PDF：與離線網頁共用 `export_payload` 與 Tiptap HTML 轉換，再由 Playwright 驅動本機 Edge／Chrome 輸出含封面、路線總覽及逐節點內容的 A4 文件。
+- STORYZIP：以 SQLite backup API 取得一致資料庫快照，再與 manifest、素材及附件封裝；還原前檢查必要檔案與 zip-slip 路徑。
+- FIGMA：保存版本化 JSON 快照，包含節點座標、封面、摘要、章節、連線、變數與旗標效果；接收器以專案 ID／revision 標記根 Frame，同一專案再次匯入時替換舊 Frame。
+
+## 下一階段
+
+靜態版獨立 build target 與 Windows 程式碼簽章。
