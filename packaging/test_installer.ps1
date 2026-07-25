@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $installer = Join-Path $PSScriptRoot 'installer\ArcADVtools-Setup-0.1.0.exe'
 $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $testId = [guid]::NewGuid().ToString('N')
