@@ -1,5 +1,7 @@
 # 敘事工坊 Story Planner
 
+[![CI](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml/badge.svg)](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml)
+
 Local-first 的遊戲劇情路線圖、正文與開發腳本編輯器。它把章節、分支、正文、腳本、角色、地點、變數與素材放在同一份可搬移的專案資料中，讓編劇、企劃與開發組可以使用同一個資料來源協作。
 
 第一版以 React + TypeScript、React Flow、FastAPI 與 SQLite 實作，內含「幽町奇譚」恐怖探索示範專案。應用程式預設只在本機執行，不需要登入或雲端服務即可工作。
@@ -95,13 +97,24 @@ Figma 的 REST API 不提供任意畫布圖層寫入，因此敘事工坊採用�
 
 ```powershell
 npm test
+npx playwright install chromium
+npm run test:e2e
 ```
 
-目前包含 24 項 API 測試，涵蓋資料讀取、九種節點類型、節點與連線 CRUD、節點旗標效果與型別驗證、節點完整複製、全專案搜尋、流程檢查、正文、附件、素材引用、HTML/XLSX/PDF、Figma 發佈快照、`.storyzip` 備份還原、跨版本資料庫 migration、內建與自訂模板，以及自訂位置建立、跨資料夾搬移後重新開啟與錯誤專案拒絕。
+目前包含 25 項 API 測試，涵蓋資料讀取、九種節點類型、節點與連線 CRUD、節點旗標效果與型別驗證、節點完整複製、全專案搜尋、流程檢查、正文、附件、素材引用、HTML/XLSX/PDF、Figma 發佈快照、`.storyzip` 備份還原、自動備份中心、跨版本資料庫 migration、內建與自訂模板，以及自訂位置建立、跨資料夾搬移後重新開啟與錯誤專案拒絕。
+
+另有 Playwright 瀏覽器測試，會在隔離的臨時專案中驗證完整節點頁快速切換仍會儲存正文、返回時保留畫布位置，以及 900px 視窗下建立備份與更新設定。GitHub Actions 會在每次推送與 Pull Request 執行 API、production build、瀏覽器測試，通過後再於 Windows runner 建置並實際安裝／解除安裝測試安裝包。失敗時會保留 Playwright trace 與截圖；通過的安裝包可直接從該次 Actions 執行下載。
+
+建立 `v*` 標籤並推送後，`Windows Release` workflow 會重新建置及驗證安裝包，然後建立附帶版本說明的 GitHub Release：
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ## 專案資料與安全性
 
-每個專案是一個 `.storyproject` 資料夾，包含 `manifest.json`、SQLite 資料庫與相對路徑素材。資料庫主鍵使用 UUID，可讀節點編號則用於畫布、腳本與匯出。刪除節點時會同步移除相關連線、變數效果與素材引用；還原備份時會建立新資料夾，不會覆寫目前專案。
+每個專案是一個 `.storyproject` 資料夾，包含 `manifest.json`、SQLite 資料庫與相對路徑素材。資料庫主鍵使用 UUID，可讀節點編號則用於畫布、腳本與匯出。刪除節點時會同步移除相關連線、變數效果與素材引用。匯入外部 `.storyzip` 會解壓到新的資料夾；備份中心的版本復原則會先建立「復原前保護」快照、驗證資料庫完整性，再安全替換目前專案。
 
 ## 開發狀態與下一步
 
