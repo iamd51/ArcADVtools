@@ -31,11 +31,11 @@ try {
     }
     if (-not $health -or $health.status -ne 'ok') { throw '封裝程式健康檢查逾時。' }
 
-    $page = Invoke-WebRequest 'http://127.0.0.1:47653/' -TimeoutSec 5
+    $page = Invoke-WebRequest 'http://127.0.0.1:47653/' -UseBasicParsing -TimeoutSec 5
     $scriptAsset = [regex]::Match($page.Content, 'src="([^"]+\.js)"').Groups[1].Value
     $styleAsset = [regex]::Match($page.Content, 'href="([^"]+\.css)"').Groups[1].Value
-    $scriptStatus = (Invoke-WebRequest ("http://127.0.0.1:47653$scriptAsset") -TimeoutSec 5).StatusCode
-    $styleStatus = (Invoke-WebRequest ("http://127.0.0.1:47653$styleAsset") -TimeoutSec 5).StatusCode
+    $scriptStatus = (Invoke-WebRequest ("http://127.0.0.1:47653$scriptAsset") -UseBasicParsing -TimeoutSec 5).StatusCode
+    $styleStatus = (Invoke-WebRequest ("http://127.0.0.1:47653$styleAsset") -UseBasicParsing -TimeoutSec 5).StatusCode
     $sampleExists = Test-Path -LiteralPath (Join-Path $qaResolved 'sample-project\幽町奇譚.storyproject\project.db')
     $figmaPublish = Invoke-RestMethod -Method Post "http://127.0.0.1:47653/api/projects/$($health.project)/publishes/figma" -TimeoutSec 5
     $figmaLatest = Invoke-RestMethod 'http://127.0.0.1:47653/api/figma/publish/latest' -TimeoutSec 5
