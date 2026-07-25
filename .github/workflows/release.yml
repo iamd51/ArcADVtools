@@ -1,0 +1,45 @@
+name: Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            figma-plugin/package-lock.json
+      - name: Install package dependencies
+        run: |
+          npm --prefix frontend ci
+          npm --prefix figma-plugin ci
+      - name: Install Inno Setup
+        shell: powershell
+        run: choco install innosetup -y --no-progress
+      - name: Build and verify installer
+        shell: powershell
+        run: |
+          .\packaging\build_windows.ps1
+          .\packaging\test_portable.ps1
+          .\packaging\test_installer.ps1
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: packaging/installer/ArcADVtools-Setup-0.1.0.exe
+          generate_release_notes: true

@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - agent/**
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: API, frontend and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - name: Install dependencies
+        run: |
+          python -m pip install -r backend/requirements.txt
+          npm ci
+          npm --prefix frontend ci
+          npx playwright install --with-deps chromium
+          python -m playwright install chromium
+      - name: Run unit and production build checks
+        run: npm test
+      - name: Run browser workflows
+        run: npm run test:e2e
+      - name: Upload browser failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-failure-evidence
+          path: |
+            test-results
+            playwright-report
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows-package:
+    name: Windows package smoke test
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            figma-plugin/package-lock.json
+      - name: Install package dependencies
+        run: |
+          npm --prefix frontend ci
+          npm --prefix figma-plugin ci
+      - name: Install Inno Setup
+        shell: powershell
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        shell: powershell
+        run: .\packaging\build_windows.ps1
+      - name: Verify portable package
+        shell: powershell
+        run: .\packaging\test_portable.ps1
+      - name: Verify installer lifecycle
+        shell: powershell
+        run: .\packaging\test_installer.ps1
+      - name: Upload verified installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: ArcNote-Windows-installer
+          path: packaging/installer/ArcADVtools-Setup-0.1.0.exe
+          if-no-files-found: error
+          retention-days: 14

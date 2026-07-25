@@ -27,3 +27,6 @@ web.log
 web-error.log
 sample-project/*.storyproject/exports/*
 !sample-project/*.storyproject/exports/.gitkeep
+.e2e-data-*/
+test-results/
+playwright-report/
