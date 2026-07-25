@@ -1,0 +1,84 @@
+import { expect, test, type Page } from '@playwright/test'
+
+function collectPageErrors(page: Page) {
+  const errors: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  page.on('pageerror', (error) => errors.push(error.message))
+  return errors
+}
+
+test('switching nodes flushes the full-page document and preserves the canvas viewport', async ({ page, request }) => {
+  const pageErrors = collectPageErrors(page)
+  const documentText = `E2E 快速切換儲存驗證 ${Date.now()}`
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+
+  const viewport = page.locator('.react-flow__viewport')
+  await expect(viewport).toBeVisible()
+  const originalTransform = await viewport.getAttribute('style')
+
+  await page.getByRole('button', { name: 'SC002 民宿', exact: true }).dblclick()
+  await expect(page.getByRole('main', { name: 'SC002 民宿 完整編輯頁面' })).toBeVisible()
+
+  const editor = page.locator('.tiptap-editor')
+  await expect(editor).toBeVisible()
+  await editor.fill(documentText)
+
+  await page.getByRole('button', { name: '下一個' }).click()
+  await expect(page.getByRole('main', { name: 'CH001 是否進山 完整編輯頁面' })).toBeVisible()
+
+  await expect.poll(async () => {
+    const response = await request.get('http://127.0.0.1:8000/api/nodes/node-sc002/document')
+    expect(response.ok()).toBeTruthy()
+    return (await response.json()).plain_text
+  }).toBe(documentText)
+
+  await page.getByRole('button', { name: '上一個' }).click()
+  await expect(page.locator('.tiptap-editor')).toHaveText(documentText)
+  await page.getByRole('button', { name: '返回路線圖' }).click()
+  await expect(viewport).toBeVisible()
+  await expect.poll(() => viewport.getAttribute('style')).toBe(originalTransform)
+  expect(pageErrors).toEqual([])
+})
+
+test('backup center creates a manual backup and persists its interval setting', async ({ page, request }) => {
+  const pageErrors = collectPageErrors(page)
+  await page.setViewportSize({ width: 900, height: 760 })
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+
+  await page.getByRole('button', { name: '設定', exact: true }).click()
+  await expect(page.getByText('專案安全備份', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '立即建立備份' }).click()
+  await expect(page.getByText('已建立完整專案備份', { exact: true })).toBeVisible()
+
+  const backupsResponse = await request.get('http://127.0.0.1:8000/api/projects/project-yumachi/backups')
+  expect(backupsResponse.ok()).toBeTruthy()
+  const backups = await backupsResponse.json()
+  expect(backups.some((backup: { reason: string }) => backup.reason === 'manual')).toBeTruthy()
+
+  const intervalSelect = page.locator('.backup-controls label').filter({ hasText: '備份間隔' }).locator('select')
+  await intervalSelect.selectOption('15')
+  await expect(page.getByText('備份設定已更新', { exact: true })).toBeVisible()
+  await expect.poll(async () => {
+    const response = await request.get('http://127.0.0.1:8000/api/backup-settings')
+    return (await response.json()).interval_minutes
+  }).toBe(15)
+
+  page.once('dialog', async (dialog) => {
+    expect(dialog.message()).toContain('復原前保護')
+    await dialog.dismiss()
+  })
+  await page.getByTitle('還原此版本').first().click()
+  await expect(page.getByText('專案安全備份', { exact: true })).toBeVisible()
+
+  await intervalSelect.selectOption('10')
+  await expect.poll(async () => {
+    const response = await request.get('http://127.0.0.1:8000/api/backup-settings')
+    return (await response.json()).interval_minutes
+  }).toBe(10)
+  expect(pageErrors).toEqual([])
+})

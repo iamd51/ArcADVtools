@@ -1,0 +1,12 @@
+{
+  "project_id": "project-yumachi",
+  "name": "幽町奇譚",
+  "format_version": "0.1",
+  "schema_version": 2,
+  "minimum_app_version": "0.1.0",
+  "language": "zh-TW",
+  "created_at": "2026-07-22T09:00:00+08:00",
+  "last_opened_at": "2026-07-24T11:15:32.151147+08:00",
+  "export_profile": "development",
+  "schema_revision": "0002_variable_effects"
+}

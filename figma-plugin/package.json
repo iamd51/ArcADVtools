@@ -1,0 +1,14 @@
+{
+  "name": "arcadvtools-figma-receiver",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "esbuild src/code.ts --bundle --outfile=code.js --target=es2020",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@figma/plugin-typings": "^1.120.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "敘事工坊接收器",
+  "id": "1672400000000000000",
+  "api": "1.0.0",
+  "main": "code.js",
+  "editorType": ["figma", "figjam"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": [
+      "http://127.0.0.1:47653",
+      "http://127.0.0.1:8000"
+    ],
+    "reasoning": "從使用者電腦上執行中的敘事工坊讀取使用者主動發佈的最新劇情路線圖快照。"
+  }
+}
