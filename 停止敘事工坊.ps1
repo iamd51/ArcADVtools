@@ -1,4 +1,4 @@
-$projectRoot = $PSScriptRoot
+﻿$projectRoot = $PSScriptRoot
 $processFile = Join-Path $projectRoot '.storyplanner-processes.json'
 
 if (-not (Test-Path -LiteralPath $processFile)) {

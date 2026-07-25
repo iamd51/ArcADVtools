@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $processFile = Join-Path $projectRoot '.storyplanner-processes.json'
 $apiLog = Join-Path $projectRoot 'api.log'

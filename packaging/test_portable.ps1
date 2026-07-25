@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $executable = Join-Path $PSScriptRoot 'release\ArcADVtools\ArcADVtools.exe'
 $figmaManifest = Join-Path $PSScriptRoot 'release\ArcADVtools\Figma接收器\manifest.json'
