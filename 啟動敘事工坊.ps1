@@ -32,7 +32,7 @@ if (-not $apiReady) {
 
 $webReady = $false
 try {
-    $webReady = (Invoke-WebRequest 'http://127.0.0.1:5173/' -TimeoutSec 1).StatusCode -eq 200
+    $webReady = (Invoke-WebRequest 'http://127.0.0.1:5173/' -UseBasicParsing -TimeoutSec 1).StatusCode -eq 200
 } catch {}
 
 $webProcess = $null
@@ -43,7 +43,7 @@ if (-not $webReady) {
 for ($attempt = 0; $attempt -lt 40; $attempt++) {
     try {
         $apiReady = (Invoke-RestMethod 'http://127.0.0.1:8000/api/health' -TimeoutSec 1).status -eq 'ok'
-        $webReady = (Invoke-WebRequest 'http://127.0.0.1:5173/' -TimeoutSec 1).StatusCode -eq 200
+        $webReady = (Invoke-WebRequest 'http://127.0.0.1:5173/' -UseBasicParsing -TimeoutSec 1).StatusCode -eq 200
         if ($apiReady -and $webReady) { break }
     } catch {}
     Start-Sleep -Milliseconds 500
