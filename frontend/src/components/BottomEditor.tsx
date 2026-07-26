@@ -11,14 +11,16 @@ import type { AssetRecord, ScriptBlock } from '../types'
 import { VariableEffectsEditor } from './VariableEffectsEditor'
 
 const AssetPicker = lazy(() => import('./AssetPicker').then((module) => ({ default: module.AssetPicker })))
+const RevisionHistoryPanel = lazy(() => import('./RevisionHistoryPanel').then((module) => ({ default: module.RevisionHistoryPanel })))
 
-type Tab = 'design' | 'body' | 'script' | 'flow' | 'assets'
+type Tab = 'design' | 'body' | 'script' | 'flow' | 'assets' | 'history'
 
 export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const graph = useStoryStore((state) => state.graph)
   const selectedNodeId = useStoryStore((state) => state.selectedNodeId)
   const saveStatus = useStoryStore((state) => state.saveStatus)
   const reloadGraph = useStoryStore((state) => state.load)
+  const forceSave = useStoryStore((state) => state.forceSave)
   const [activeTab, setActiveTab] = useState<Tab>('body')
   const [scripts, setScripts] = useState<ScriptBlock[]>([])
   const [wordCount, setWordCount] = useState(0)
@@ -30,6 +32,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const [linkUrl, setLinkUrl] = useState('')
   const [tablePanelOpen, setTablePanelOpen] = useState(false)
   const [expandedScriptId, setExpandedScriptId] = useState<string | null>(null)
+  const [contentRefreshKey, setContentRefreshKey] = useState(0)
   const documentTimer = useRef<ReturnType<typeof setTimeout>>()
   const scriptTimer = useRef<ReturnType<typeof setTimeout>>()
   const documentSnapshot = useRef<{ nodeId: string; json: Record<string, unknown>; text: string } | null>(null)
@@ -96,7 +99,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
       void flushDocument()
       void flushScripts()
     }
-  }, [selectedNodeId, graph?.project.id, editor])
+  }, [selectedNodeId, graph?.project.id, editor, contentRefreshKey])
 
   useEffect(() => {
     const flushForSave = (event: Event) => {
@@ -222,6 +225,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
         <button className={activeTab === 'script' ? 'active' : ''} onClick={() => setActiveTab('script')}>開發腳本</button>
         <button className={activeTab === 'flow' ? 'active' : ''} onClick={() => setActiveTab('flow')}>流程與變數</button>
         <button className={activeTab === 'assets' ? 'active' : ''} onClick={() => setActiveTab('assets')}>素材</button>
+        <button className={activeTab === 'history' ? 'active' : ''} onClick={() => void forceSave().then(() => setActiveTab('history'))}>版本紀錄</button>
         <span className="editor-context">{node.readable_id}　{node.title}</span>
       </div>
       {activeTab === 'design' && (
@@ -284,6 +288,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
         </div>
       )}
       {activeTab === 'flow' && <VariableEffectsEditor nodeId={node.id} />}
+      {activeTab === 'history' && <Suspense fallback={<div className="revision-detail-empty">載入版本工具…</div>}><RevisionHistoryPanel nodeId={node.id} onBeforeAction={forceSave} onRestored={async () => { await reloadGraph(); setContentRefreshKey((value) => value + 1) }} /></Suspense>}
       {activeTab === 'assets' && <div className="asset-library-grid">
         {(assets.length ? assets : coverAssets.map((item) => ({ id: item.id, name: item.title, url: String(item.cover_url), thumbnail_url: String(item.cover_url), kind: 'scene', width: 0, height: 0, status: item.status, usages: [{ entity_id: item.id, usage_role: 'cover', label: `${item.readable_id} ${item.title}` }] }))).map((asset) => (
           <figure key={asset.id}>

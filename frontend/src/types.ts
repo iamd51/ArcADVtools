@@ -114,6 +114,34 @@ export interface NodeDocument {
   plain_text: string
 }
 
+export type NodeRevisionReason = 'automatic' | 'manual' | 'pre_restore' | 'restore'
+
+export interface NodeRevisionSummary {
+  id: string
+  node_id: string
+  sequence: number
+  reason: NodeRevisionReason
+  summary: string
+  content_hash: string
+  restored_from_id: string
+  created_at: string
+  word_count: number
+  script_count: number
+  effect_count: number
+}
+
+export interface NodeRevisionSnapshot {
+  node: StoryNodeData
+  document: NodeDocument
+  scripts: ScriptBlock[]
+  variable_effects: VariableEffect[]
+}
+
+export interface NodeRevisionDetail extends NodeRevisionSummary {
+  snapshot: NodeRevisionSnapshot
+  current_snapshot: NodeRevisionSnapshot
+}
+
 export interface NodeAttachment {
   id: string
   node_id: string
