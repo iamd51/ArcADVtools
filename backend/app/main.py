@@ -31,7 +31,7 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .migrations import SCHEMA_REVISION, migrate_database, update_manifest_schema
-from .models import Attachment, Asset, AssetUsage, Chapter, Character, Location, NodeDocument, Project, ScriptBlock, StoryEdge, StoryNode, Variable, VariableEffect, now_iso
+from .models import Attachment, Asset, AssetUsage, Chapter, Character, Location, NodeDocument, NodeRevision, Project, ScriptBlock, StoryEdge, StoryNode, Variable, VariableEffect, now_iso
 from .projects import create_project, delete_custom_template, list_project_templates, save_custom_template
 from .seed import PROJECT_ID as SEED_PROJECT_ID, seed_database
 
@@ -264,7 +264,7 @@ with SessionLocal() as initial_session:
         backfill_seed_assets(initial_session)
         initial_session.commit()
 
-app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.0")
+app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.1")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "https://www.figma.com", "https://figma.com", "null"],
@@ -291,10 +291,122 @@ VARIABLE_FIELDS = ["id", "name", "data_type", "initial_value", "description"]
 VARIABLE_EFFECT_FIELDS = ["id", "node_id", "variable_id", "sort_order", "operation", "value", "timing"]
 CHARACTER_FIELDS = ["id", "name", "role", "description", "notes", "status"]
 LOCATION_FIELDS = ["id", "name", "region", "description", "notes", "status"]
+REVISION_FIELDS = ["id", "node_id", "sequence", "reason", "summary", "content_hash", "restored_from_id", "created_at"]
+REVISION_RETENTION = 100
 
 
 def row_dict(row: Any, fields: list[str]) -> dict[str, Any]:
     return {field: getattr(row, field) for field in fields}
+
+
+def node_snapshot(session: Session, node_id: str) -> dict[str, Any]:
+    node = session.get(StoryNode, node_id)
+    if not node:
+        raise HTTPException(404, "Node not found")
+    document = session.get(NodeDocument, node_id)
+    blocks = session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node_id).order_by(ScriptBlock.sort_order)).all()
+    effects = session.scalars(select(VariableEffect).where(VariableEffect.node_id == node_id).order_by(VariableEffect.sort_order)).all()
+    return {
+        "node": row_dict(node, NODE_FIELDS),
+        "document": {
+            "node_id": node_id,
+            "tiptap_json": json.loads(document.tiptap_json) if document else {"type": "doc", "content": []},
+            "plain_text": document.plain_text if document else "",
+        },
+        "scripts": [row_dict(block, SCRIPT_FIELDS) for block in blocks],
+        "variable_effects": [row_dict(effect, VARIABLE_EFFECT_FIELDS) for effect in effects],
+    }
+
+
+def revision_payload(revision: NodeRevision) -> dict[str, Any]:
+    result = row_dict(revision, REVISION_FIELDS)
+    snapshot = json.loads(revision.snapshot_json)
+    result["word_count"] = len(re.sub(r"\s", "", snapshot["document"]["plain_text"]))
+    result["script_count"] = len(snapshot["scripts"])
+    result["effect_count"] = len(snapshot["variable_effects"])
+    return result
+
+
+def record_node_revision(
+    session: Session,
+    node_id: str,
+    summary: str,
+    reason: str = "automatic",
+    *,
+    force: bool = False,
+    restored_from_id: str = "",
+) -> NodeRevision:
+    session.flush()
+    snapshot = node_snapshot(session, node_id)
+    serialized = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+    latest = session.scalar(
+        select(NodeRevision).where(NodeRevision.node_id == node_id).order_by(NodeRevision.sequence.desc()).limit(1)
+    )
+    if latest and latest.content_hash == digest and not force:
+        return latest
+    revision = NodeRevision(
+        id=f"revision-{uuid.uuid4()}",
+        node_id=node_id,
+        sequence=(latest.sequence + 1) if latest else 1,
+        reason=reason,
+        summary=summary,
+        snapshot_json=serialized,
+        content_hash=digest,
+        restored_from_id=restored_from_id,
+        created_at=now_iso(),
+    )
+    session.add(revision)
+    session.flush()
+    stale = session.scalars(
+        select(NodeRevision).where(NodeRevision.node_id == node_id).order_by(NodeRevision.sequence.desc()).offset(REVISION_RETENTION)
+    ).all()
+    for item in stale:
+        session.delete(item)
+    return revision
+
+
+def apply_node_snapshot(session: Session, node_id: str, snapshot: dict[str, Any]) -> None:
+    node = session.get(StoryNode, node_id)
+    if not node:
+        raise HTTPException(404, "Node not found")
+    node_values = snapshot.get("node", {})
+    target_chapter = str(node_values.get("chapter_id", node.chapter_id))
+    if not session.get(Chapter, target_chapter):
+        raise HTTPException(409, "Revision references a chapter that no longer exists")
+    for field in NODE_FIELDS:
+        if field != "id" and field in node_values:
+            setattr(node, field, node_values[field])
+
+    document_values = snapshot.get("document", {})
+    document = session.get(NodeDocument, node_id)
+    if not document:
+        document = NodeDocument(node_id=node_id)
+        session.add(document)
+    document.tiptap_json = json.dumps(document_values.get("tiptap_json", {"type": "doc", "content": []}), ensure_ascii=False)
+    document.plain_text = str(document_values.get("plain_text", ""))
+    document.updated_at = now_iso()
+
+    for block in session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node_id)):
+        session.delete(block)
+    for effect in session.scalars(select(VariableEffect).where(VariableEffect.node_id == node_id)):
+        session.delete(effect)
+    session.flush()
+
+    for index, values in enumerate(snapshot.get("scripts", [])):
+        session.add(ScriptBlock(
+            **{field: (node_id if field == "node_id" else values.get(field, "")) for field in SCRIPT_FIELDS if field != "sort_order"},
+            sort_order=index + 1,
+        ))
+    for index, values in enumerate(snapshot.get("variable_effects", [])):
+        variable_id = str(values.get("variable_id", ""))
+        if not session.get(Variable, variable_id):
+            raise HTTPException(409, "Revision references a variable that no longer exists")
+        session.add(VariableEffect(
+            id=str(values.get("id") or f"effect-{uuid.uuid4()}"), node_id=node_id, variable_id=variable_id,
+            sort_order=index + 1, operation=str(values.get("operation", "set")),
+            value=str(values.get("value", "")), timing=str(values.get("timing", "exit")),
+        ))
 
 
 def graph_data(session: Session, project_id: str | None = None) -> dict[str, Any]:
@@ -709,6 +821,7 @@ def put_variable_effects(node_id: str, payload: list[dict[str, Any]]) -> list[di
             session.delete(effect)
         session.flush()
         session.add_all(prepared)
+        record_node_revision(session, node_id, "流程與變數已更新")
     return [row_dict(effect, VARIABLE_EFFECT_FIELDS) for effect in prepared]
 
 
@@ -792,6 +905,7 @@ def post_node(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         values = {field: payload.get(field) for field in NODE_FIELDS if field in payload}
         node = StoryNode(**values)
         session.add(node)
+        record_node_revision(session, node.id, "節點已建立")
     return row_dict(node, NODE_FIELDS)
 
 
@@ -843,6 +957,8 @@ def duplicate_node(node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
                 caption=usage.caption,
             ))
 
+        record_node_revision(session, duplicate.id, "由其他節點建立副本")
+
     return row_dict(duplicate, NODE_FIELDS)
 
 
@@ -854,9 +970,13 @@ def patch_node(node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(404, "Node not found")
         if "node_type" in payload and payload["node_type"] not in ALLOWED_NODE_TYPES:
             raise HTTPException(400, "Invalid node type")
+        before = {field: getattr(node, field) for field in NODE_FIELDS if field != "id"}
         for field in NODE_FIELDS:
             if field != "id" and field in payload:
                 setattr(node, field, payload[field] if payload[field] is not None else "")
+        changed_fields = {field for field, value in before.items() if getattr(node, field) != value}
+        if changed_fields and not changed_fields.issubset({"position_x", "position_y"}):
+            record_node_revision(session, node_id, "節點屬性已更新")
         project = session.scalar(select(Project).join(Chapter, Project.id == Chapter.project_id).where(Chapter.id == node.chapter_id))
         if project:
             project.updated_at = now_iso()
@@ -968,6 +1088,7 @@ def put_document(node_id: str, payload: dict[str, Any]) -> dict[str, bool]:
             for asset in session.scalars(select(Asset).where(Asset.project_id == chapter.project_id)):
                 if Path(asset.web_path).name in image_names:
                     session.add(AssetUsage(id=f"usage-{uuid.uuid4()}", asset_id=asset.id, entity_type="story_node", entity_id=node_id, usage_role="body_inline"))
+        record_node_revision(session, node_id, "劇情正文已更新")
     return {"ok": True}
 
 
@@ -992,7 +1113,58 @@ def put_script_blocks(node_id: str, payload: list[dict[str, Any]]) -> dict[str, 
             values["sort_order"] = index + 1
             values["id"] = values.get("id") or f"script-{uuid.uuid4()}"
             session.add(ScriptBlock(**values))
+        record_node_revision(session, node_id, "開發腳本已更新")
     return {"count": len(payload)}
+
+
+@app.get("/api/nodes/{node_id}/revisions")
+def get_node_revisions(node_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    with SessionLocal() as session:
+        if not session.get(StoryNode, node_id):
+            raise HTTPException(404, "Node not found")
+        revisions = session.scalars(
+            select(NodeRevision).where(NodeRevision.node_id == node_id)
+            .order_by(NodeRevision.sequence.desc()).limit(max(1, min(limit, REVISION_RETENTION)))
+        ).all()
+        return [revision_payload(revision) for revision in revisions]
+
+
+@app.get("/api/nodes/{node_id}/revisions/{revision_id}")
+def get_node_revision(node_id: str, revision_id: str) -> dict[str, Any]:
+    with SessionLocal() as session:
+        revision = session.get(NodeRevision, revision_id)
+        if not revision or revision.node_id != node_id:
+            raise HTTPException(404, "Revision not found")
+        return {
+            **revision_payload(revision),
+            "snapshot": json.loads(revision.snapshot_json),
+            "current_snapshot": node_snapshot(session, node_id),
+        }
+
+
+@app.post("/api/nodes/{node_id}/revisions")
+def post_node_revision(node_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        if not session.get(StoryNode, node_id):
+            raise HTTPException(404, "Node not found")
+        label = str((payload or {}).get("summary", "")).strip() or "手動建立版本"
+        revision = record_node_revision(session, node_id, label, "manual", force=True)
+    return revision_payload(revision)
+
+
+@app.post("/api/nodes/{node_id}/revisions/{revision_id}/restore")
+def restore_node_revision(node_id: str, revision_id: str) -> dict[str, Any]:
+    with SessionLocal.begin() as session:
+        revision = session.get(NodeRevision, revision_id)
+        if not revision or revision.node_id != node_id:
+            raise HTTPException(404, "Revision not found")
+        record_node_revision(session, node_id, "還原前保護版本", "pre_restore", force=True)
+        apply_node_snapshot(session, node_id, json.loads(revision.snapshot_json))
+        restored = record_node_revision(
+            session, node_id, f"已還原至版本 {revision.sequence}", "restore",
+            force=True, restored_from_id=revision.id,
+        )
+    return {**revision_payload(restored), "snapshot": json.loads(restored.snapshot_json)}
 
 
 def use_asset_in_node(session: Session, asset: Asset, entity_id: str, usage_role: str) -> None:
@@ -2233,7 +2405,7 @@ def export_xlsx(project_id: str) -> FileResponse:
             assets.append([asset.id, asset.kind, asset.name, "、".join(item.entity_id for item in usages), asset.status, asset.relative_path])
         revisions = workbook.create_sheet("06_修改資訊")
         revisions.append(["專案", "版本", "匯出時間", "資料格式"])
-        revisions.append([data["project"]["name"], "0.1.0", datetime.now().isoformat(timespec="minutes"), "storyproject schema 2"])
+        revisions.append([data["project"]["name"], "0.1.1", datetime.now().isoformat(timespec="minutes"), "storyproject schema 3"])
         for sheet in workbook.worksheets:
             style_sheet(sheet)
         path = EXPORTS / f"{data['project']['name']}_開發資料.xlsx"
