@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import ForeignKey, Integer, String, Text
+from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -107,6 +107,20 @@ class VariableEffect(Base):
     operation: Mapped[str] = mapped_column(String, default="set")
     value: Mapped[str] = mapped_column(Text, default="")
     timing: Mapped[str] = mapped_column(String, default="exit")
+
+
+class NodeRevision(Base):
+    __tablename__ = "node_revisions"
+    __table_args__ = (UniqueConstraint("node_id", "sequence", name="uq_node_revisions_node_sequence"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    node_id: Mapped[str] = mapped_column(ForeignKey("story_nodes.id", ondelete="CASCADE"), index=True)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String, default="automatic")
+    summary: Mapped[str] = mapped_column(String, default="")
+    snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String, index=True)
+    restored_from_id: Mapped[str] = mapped_column(String, default="")
+    created_at: Mapped[str] = mapped_column(String, default=now_iso, index=True)
 
 
 class Character(Base):

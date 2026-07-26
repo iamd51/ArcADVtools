@@ -1,0 +1,168 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Clock3, FileClock, FileText, GitCompareArrows, Plus, RotateCcw, Rows3 } from 'lucide-react'
+import { createNodeRevision, fetchNodeRevision, fetchNodeRevisions, restoreNodeRevision } from '../api'
+import type { NodeRevisionDetail, NodeRevisionReason, NodeRevisionSnapshot, NodeRevisionSummary, StoryNodeData } from '../types'
+
+type Props = {
+  nodeId: string
+  onBeforeAction: () => Promise<void>
+  onRestored: () => Promise<void>
+}
+
+const reasonLabels: Record<NodeRevisionReason, string> = {
+  automatic: '自動版本',
+  manual: '手動版本',
+  pre_restore: '還原前保護',
+  restore: '還原結果',
+}
+
+const fieldLabels: Partial<Record<keyof StoryNodeData, string>> = {
+  readable_id: '節點 ID', node_type: '類型', title: '標題', summary: '劇情摘要', purpose: '場景目的',
+  status: '狀態', location: '地點', time: '時間', characters: '登場人物', developer_notes: '開發備註',
+  cover_url: '封面圖片', condition_expression: '條件運算式', chapter_id: '章節',
+}
+
+function displayTime(value: string) {
+  return new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value))
+}
+
+function scriptText(snapshot: NodeRevisionSnapshot) {
+  return snapshot.scripts.map((block, index) => `${index + 1}. ${block.speaker ? `${block.speaker}：` : ''}${block.text || block.command || block.block_type}`).join('\n')
+}
+
+function stableValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableValue)
+  if (value && typeof value === 'object') {
+    return Object.keys(value as Record<string, unknown>).sort().reduce<Record<string, unknown>>((result, key) => {
+      result[key] = stableValue((value as Record<string, unknown>)[key])
+      return result
+    }, {})
+  }
+  return value
+}
+
+function isEqual(left: unknown, right: unknown) {
+  return JSON.stringify(stableValue(left)) === JSON.stringify(stableValue(right))
+}
+
+export function RevisionHistoryPanel({ nodeId, onBeforeAction, onRestored }: Props) {
+  const [revisions, setRevisions] = useState<NodeRevisionSummary[]>([])
+  const [selectedId, setSelectedId] = useState('')
+  const [detail, setDetail] = useState<NodeRevisionDetail | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [working, setWorking] = useState(false)
+  const [error, setError] = useState('')
+
+  const refresh = async (preferredId = '') => {
+    setLoading(true)
+    setError('')
+    try {
+      const next = await fetchNodeRevisions(nodeId)
+      setRevisions(next)
+      setSelectedId(preferredId && next.some((item) => item.id === preferredId) ? preferredId : next[0]?.id ?? '')
+      if (!next.length) setDetail(null)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '無法載入版本紀錄')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { void refresh() }, [nodeId])
+
+  useEffect(() => {
+    if (!selectedId) return
+    let active = true
+    setDetail(null)
+    fetchNodeRevision(nodeId, selectedId)
+      .then((next) => { if (active) setDetail(next) })
+      .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : '無法讀取版本') })
+    return () => { active = false }
+  }, [nodeId, selectedId])
+
+  const nodeChanges = useMemo(() => {
+    if (!detail) return []
+    return Object.entries(fieldLabels).flatMap(([key, label]) => {
+      const before = detail.snapshot.node[key]
+      const current = detail.current_snapshot.node[key]
+      return isEqual(before ?? '', current ?? '') ? [] : [{ key, label, before: String(before ?? ''), current: String(current ?? '') }]
+    })
+  }, [detail])
+
+  const documentChanged = detail ? detail.snapshot.document.plain_text !== detail.current_snapshot.document.plain_text : false
+  const scriptsChanged = detail ? !isEqual(detail.snapshot.scripts, detail.current_snapshot.scripts) : false
+  const effectsChanged = detail ? !isEqual(detail.snapshot.variable_effects, detail.current_snapshot.variable_effects) : false
+  const hasChanges = nodeChanges.length > 0 || documentChanged || scriptsChanged || effectsChanged
+
+  const createCheckpoint = async () => {
+    setWorking(true)
+    setError('')
+    try {
+      await onBeforeAction()
+      const created = await createNodeRevision(nodeId)
+      await refresh(created.id)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '建立版本失敗')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  const restore = async () => {
+    if (!detail || !confirm(`確定還原到版本 ${detail.sequence}？目前內容會先建立保護版本。`)) return
+    setWorking(true)
+    setError('')
+    try {
+      await onBeforeAction()
+      const restored = await restoreNodeRevision(nodeId, detail.id)
+      await onRestored()
+      await refresh(restored.id)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '還原版本失敗')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  return (
+    <div className="revision-history">
+      <aside className="revision-list-pane">
+        <header>
+          <div><FileClock size={17} /><strong>版本紀錄</strong></div>
+          <button className="revision-create" disabled={working} onClick={() => void createCheckpoint()}><Plus size={14} />建立版本</button>
+        </header>
+        {error && <p className="revision-error">{error}</p>}
+        <div className="revision-list" aria-label="節點版本列表">
+          {loading && <div className="revision-empty">讀取版本中…</div>}
+          {!loading && !revisions.length && <div className="revision-empty"><FileClock size={24} /><strong>尚未建立版本</strong><span>儲存內容時會自動記錄，也可建立手動版本。</span></div>}
+          {revisions.map((revision) => (
+            <button key={revision.id} className={selectedId === revision.id ? 'active' : ''} onClick={() => setSelectedId(revision.id)}>
+              <span className={`revision-dot ${revision.reason}`} />
+              <span className="revision-list-copy"><strong>版本 {revision.sequence}</strong><small>{revision.summary}</small><time><Clock3 size={11} />{displayTime(revision.created_at)}</time></span>
+              <span className="revision-kind">{reasonLabels[revision.reason]}</span>
+            </button>
+          ))}
+        </div>
+      </aside>
+
+      <section className="revision-detail-pane">
+        {!selectedId && <div className="revision-detail-empty"><GitCompareArrows size={28} /><strong>選擇一個版本進行比較</strong><span>你可以查看節點屬性、正文、腳本與變數效果的差異。</span></div>}
+        {selectedId && !detail && <div className="revision-detail-empty">準備比較內容…</div>}
+        {detail && <>
+          <header className="revision-detail-header">
+            <div><span>版本 {detail.sequence}</span><strong>{detail.summary}</strong><small>{new Date(detail.created_at).toLocaleString('zh-TW')} · {reasonLabels[detail.reason]}</small></div>
+            <button className="revision-restore" disabled={working || !hasChanges} onClick={() => void restore()}><RotateCcw size={14} />{working ? '處理中…' : '還原此版本'}</button>
+          </header>
+          <div className="revision-metrics"><span><FileText size={13} />{detail.word_count} 字</span><span><Rows3 size={13} />{detail.script_count} 行腳本</span><span>{detail.effect_count} 個變數效果</span></div>
+          <div className="revision-diff-scroll">
+            {!hasChanges && <div className="revision-same"><GitCompareArrows size={20} /><strong>此版本與目前內容相同</strong></div>}
+            {nodeChanges.map((change) => <article className="revision-diff" key={change.key}><h4>{change.label}</h4><div><section><span>版本內容</span><p>{change.before || '（空白）'}</p></section><section><span>目前內容</span><p>{change.current || '（空白）'}</p></section></div></article>)}
+            {documentChanged && <article className="revision-diff revision-text-diff"><h4>劇情正文</h4><div><section><span>版本內容</span><pre>{detail.snapshot.document.plain_text || '（空白）'}</pre></section><section><span>目前內容</span><pre>{detail.current_snapshot.document.plain_text || '（空白）'}</pre></section></div></article>}
+            {scriptsChanged && <article className="revision-diff revision-text-diff"><h4>開發腳本</h4><div><section><span>版本內容 · {detail.snapshot.scripts.length} 行</span><pre>{scriptText(detail.snapshot) || '（沒有腳本）'}</pre></section><section><span>目前內容 · {detail.current_snapshot.scripts.length} 行</span><pre>{scriptText(detail.current_snapshot) || '（沒有腳本）'}</pre></section></div></article>}
+            {effectsChanged && <article className="revision-diff"><h4>流程與變數</h4><div><section><span>版本內容</span><p>{detail.snapshot.variable_effects.length} 個效果</p></section><section><span>目前內容</span><p>{detail.current_snapshot.variable_effects.length} 個效果</p></section></div></article>}
+          </div>
+        </>}
+      </section>
+    </div>
+  )
+}
