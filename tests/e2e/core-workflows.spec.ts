@@ -82,3 +82,45 @@ test('backup center creates a manual backup and persists its interval setting', 
   }).toBe(10)
   expect(pageErrors).toEqual([])
 })
+
+test('node history compares a checkpoint and restores its full content', async ({ page, request }) => {
+  const pageErrors = collectPageErrors(page)
+  const checkpointText = `版本一正文 ${Date.now()}`
+  const currentText = `版本二正文 ${Date.now()}`
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+  await page.getByRole('button', { name: 'SC002 民宿', exact: true }).dblclick()
+  await expect(page.getByRole('main', { name: 'SC002 民宿 完整編輯頁面' })).toBeVisible()
+
+  const editor = page.locator('.tiptap-editor')
+  await editor.fill(checkpointText)
+  await page.getByRole('button', { name: '版本紀錄', exact: true }).click()
+  await expect(page.getByText('版本紀錄', { exact: true }).last()).toBeVisible()
+  await page.getByRole('button', { name: '建立版本' }).click()
+  await expect(page.locator('.revision-list > button').filter({ hasText: '手動版本' }).first()).toBeVisible()
+
+  await page.getByRole('button', { name: '劇情正文', exact: true }).click()
+  await editor.fill(currentText)
+  await page.getByRole('button', { name: '版本紀錄', exact: true }).click()
+  const checkpoint = page.locator('.revision-list > button').filter({ hasText: '手動版本' }).first()
+  await checkpoint.click()
+  const documentDiff = page.locator('.revision-text-diff').filter({ hasText: '劇情正文' })
+  await expect(documentDiff).toContainText(checkpointText)
+  await expect(documentDiff).toContainText(currentText)
+
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.getByRole('button', { name: '還原此版本' }).click()
+  await expect.poll(async () => {
+    const response = await request.get('http://127.0.0.1:8000/api/nodes/node-sc002/revisions')
+    return (await response.json())[0]?.reason
+  }).toBe('restore')
+  await page.getByRole('button', { name: '劇情正文', exact: true }).click()
+  await expect(editor).toHaveText(checkpointText)
+
+  await expect.poll(async () => {
+    const response = await request.get('http://127.0.0.1:8000/api/nodes/node-sc002/document')
+    return (await response.json()).plain_text
+  }).toBe(checkpointText)
+  expect(pageErrors).toEqual([])
+})

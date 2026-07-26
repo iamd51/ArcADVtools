@@ -46,7 +46,7 @@ try {
     $figmaReady = $figmaLatest.format -eq 'arcadv-figma-publish' -and
         $figmaLatest.revision -eq $figmaPublish.revision -and
         $figmaLatest.nodes.Count -eq $figmaPublish.node_count
-    $variableEffectsReady = $health.schema_revision -eq '0002_variable_effects' -and $graph.variable_effects.Count -ge 3
+    $variableEffectsReady = $health.schema_revision -eq '0003_node_revisions' -and $graph.variable_effects.Count -ge 3
     $backupReady = $backupSettings.enabled -and $backupSnapshot.created -and $backupHistory.Count -ge 1
     if ($page.StatusCode -ne 200 -or $scriptStatus -ne 200 -or $styleStatus -ne 200 -or -not $sampleExists -or -not $figmaReady -or -not $variableEffectsReady -or -not $backupReady) {
         throw '封裝程式未完整提供首頁、靜態資源、示範專案、旗標效果、備份中心或 Figma 發佈資料。'
@@ -75,13 +75,24 @@ try {
     }
     throw
 } finally {
-    if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+    if (-not $process.HasExited) {
+        Stop-Process -Id $process.Id -Force
+        $process.WaitForExit(10000) | Out-Null
+    }
     Remove-Item Env:\ARCADV_DATA_ROOT -ErrorAction SilentlyContinue
     Remove-Item Env:\ARCADV_NO_BROWSER -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $qaResolved) {
         if (-not $qaResolved.StartsWith($tempResolved, [System.StringComparison]::OrdinalIgnoreCase)) {
             throw 'Refusing to remove QA data outside the temporary directory.'
         }
-        Remove-Item -LiteralPath $qaResolved -Recurse -Force
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            try {
+                Remove-Item -LiteralPath $qaResolved -Recurse -Force -ErrorAction Stop
+                break
+            } catch {
+                if ($attempt -eq 19) { throw }
+                Start-Sleep -Milliseconds 250
+            }
+        }
     }
 }

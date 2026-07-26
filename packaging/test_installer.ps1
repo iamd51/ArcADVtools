@@ -1,5 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
-$installer = Join-Path $PSScriptRoot 'installer\ArcADVtools-Setup-0.1.0.exe'
+$installer = Join-Path $PSScriptRoot 'installer\ArcADVtools-Setup-0.1.1.exe'
 $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $testId = [guid]::NewGuid().ToString('N')
 $installRoot = Join-Path $tempRoot "ArcADVtools-install-qa-$testId"
@@ -48,7 +48,7 @@ try {
     $figmaReady = $figmaLatest.format -eq 'arcadv-figma-publish' -and
         $figmaLatest.revision -eq $figmaPublish.revision -and
         $figmaLatest.nodes.Count -eq $figmaPublish.node_count
-    $variableEffectsReady = $health.schema_revision -eq '0002_variable_effects' -and $graph.variable_effects.Count -ge 3
+    $variableEffectsReady = $health.schema_revision -eq '0003_node_revisions' -and $graph.variable_effects.Count -ge 3
     $backupReady = $backupSettings.enabled -and $backupSnapshot.created -and $backupHistory.Count -ge 1
     if ($pageStatus -ne 200 -or -not $sampleExists -or -not $figmaReady -or -not $variableEffectsReady -or -not $backupReady) { throw '安裝版首頁、示範資料、旗標效果、備份中心或 Figma 發佈資料不完整。' }
     [PSCustomObject]@{
@@ -66,7 +66,10 @@ try {
         InstallRoot = $installRoot
     } | Format-List
 } finally {
-    if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+    if (-not $process.HasExited) {
+        Stop-Process -Id $process.Id -Force
+        $process.WaitForExit(10000) | Out-Null
+    }
     Remove-Item Env:\ARCADV_DATA_ROOT -ErrorAction SilentlyContinue
     Remove-Item Env:\ARCADV_NO_BROWSER -ErrorAction SilentlyContinue
 }
@@ -76,9 +79,25 @@ if ($uninstall.ExitCode -ne 0) { throw "解除安裝程式錯誤碼：$($uninsta
 Start-Sleep -Milliseconds 500
 
 if (Test-Path -LiteralPath $installRoot) {
-    Remove-Item -LiteralPath $installRoot -Recurse -Force
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        try {
+            Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction Stop
+            break
+        } catch {
+            if ($attempt -eq 19) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
 }
 if (Test-Path -LiteralPath $dataRoot) {
-    Remove-Item -LiteralPath $dataRoot -Recurse -Force
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        try {
+            Remove-Item -LiteralPath $dataRoot -Recurse -Force -ErrorAction Stop
+            break
+        } catch {
+            if ($attempt -eq 19) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
 }
 Write-Host '安裝、啟動與解除安裝驗收通過。' -ForegroundColor Green

@@ -10,13 +10,13 @@ from sqlalchemy import create_engine, inspect, text
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_ROOT = ROOT / "backend" / "migrations"
-SCHEMA_REVISION = "0002_variable_effects"
-SCHEMA_VERSION = 2
+SCHEMA_REVISION = "0003_node_revisions"
+SCHEMA_VERSION = 3
 REQUIRED_TABLES = {
     "projects", "chapters", "story_nodes", "story_edges", "node_documents", "script_blocks",
     "variables", "characters", "locations", "assets", "asset_usages", "attachments",
 }
-FINAL_REQUIRED_TABLES = REQUIRED_TABLES | {"variable_effects"}
+FINAL_REQUIRED_TABLES = REQUIRED_TABLES | {"variable_effects", "node_revisions"}
 
 
 def migration_config(database_path: Path) -> Config:
@@ -53,7 +53,12 @@ def migrate_database(database_path: Path) -> str:
         missing = REQUIRED_TABLES - tables
         if missing:
             raise RuntimeError(f"Existing database has an incomplete schema; missing tables: {', '.join(sorted(missing))}")
-        command.stamp(config, SCHEMA_REVISION, purge=True)
+        if "node_revisions" in tables:
+            command.stamp(config, SCHEMA_REVISION, purge=True)
+        else:
+            legacy_revision = "0002_variable_effects" if "variable_effects" in tables else "0001_initial"
+            command.stamp(config, legacy_revision, purge=True)
+            command.upgrade(config, "head")
     else:
         command.upgrade(config, "head")
     revision = database_revision(database_path)
