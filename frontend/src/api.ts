@@ -1,5 +1,5 @@
 import { seedGraph, seedScripts } from './data/seed'
-import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, Location, NodeAttachment, NodeDocument, ProjectBackup, ProjectGraph, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
+import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, Location, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
 
 let activeProjectId = localStorage.getItem('story-planner-active-project') || 'project-yumachi'
 
@@ -185,6 +185,22 @@ export async function fetchScripts(nodeId: string): Promise<ScriptBlock[]> {
 export async function saveScripts(nodeId: string, blocks: ScriptBlock[]): Promise<void> {
   try { await request(`/api/nodes/${nodeId}/script-blocks`, { method: 'PUT', body: JSON.stringify(blocks) }) }
   catch { localStorage.setItem(`story-scripts-${nodeId}`, JSON.stringify(blocks)) }
+}
+
+export async function fetchNodeRevisions(nodeId: string): Promise<NodeRevisionSummary[]> {
+  return request<NodeRevisionSummary[]>(`/api/nodes/${nodeId}/revisions`)
+}
+
+export async function fetchNodeRevision(nodeId: string, revisionId: string): Promise<NodeRevisionDetail> {
+  return request<NodeRevisionDetail>(`/api/nodes/${nodeId}/revisions/${revisionId}`)
+}
+
+export async function createNodeRevision(nodeId: string, summary = ''): Promise<NodeRevisionSummary> {
+  return request<NodeRevisionSummary>(`/api/nodes/${nodeId}/revisions`, { method: 'POST', body: JSON.stringify({ summary }) })
+}
+
+export async function restoreNodeRevision(nodeId: string, revisionId: string): Promise<NodeRevisionSummary> {
+  return request<NodeRevisionSummary>(`/api/nodes/${nodeId}/revisions/${revisionId}/restore`, { method: 'POST' })
 }
 
 export async function fetchAttachments(nodeId: string): Promise<NodeAttachment[]> {

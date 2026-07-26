@@ -33,14 +33,15 @@ def test_health_and_seed_graph():
     assert len(graph["variable_effects"]) >= 3
 
 
-def test_migration_upgrades_existing_schema_with_variable_effects(tmp_path):
+def test_migration_upgrades_existing_schema_with_latest_tables(tmp_path):
     database = tmp_path / "version-one.db"
     config = migration_config(database)
     command.upgrade(config, "0001_initial")
     assert migrate_database(database) == SCHEMA_REVISION
     connection = sqlite3.connect(database)
     try:
-        assert "variable_effects" in {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert {"variable_effects", "node_revisions"}.issubset(tables)
     finally:
         connection.close()
 
@@ -57,11 +58,79 @@ def test_migration_refuses_incomplete_legacy_database(tmp_path):
         migrate_database(database)
 
 
+def test_migration_recovers_unstamped_version_two_database(tmp_path):
+    database = tmp_path / "unstamped-version-two.db"
+    config = migration_config(database)
+    command.upgrade(config, "0002_variable_effects")
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("DROP TABLE alembic_version")
+        connection.commit()
+    finally:
+        connection.close()
+    assert migrate_database(database) == SCHEMA_REVISION
+    connection = sqlite3.connect(database)
+    try:
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "node_revisions" in tables
+    finally:
+        connection.close()
+
+
 def test_validation_reports_seed_warning():
     response = client.post("/api/projects/project-yumachi/validate")
     assert response.status_code == 200
     issues = response.json()
     assert any(issue["code"] == "未定義變數" for issue in issues)
+
+
+def test_node_revision_checkpoint_compare_and_restore():
+    node_id = "node-revision-test"
+    graph = client.get("/api/projects/project-yumachi/graph").json()
+    variable_id = graph["variables"][0]["id"]
+    created = client.post("/api/projects/project-yumachi/nodes", json={
+        "id": node_id, "chapter_id": graph["chapters"][0]["id"], "readable_id": "REV001",
+        "node_type": "scene", "title": "版本測試", "position_x": 0, "position_y": 0,
+    })
+    assert created.status_code == 200
+    try:
+        document = {"node_id": node_id, "tiptap_json": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "第一版正文"}]}]}, "plain_text": "第一版正文"}
+        assert client.put(f"/api/nodes/{node_id}/document", json=document).status_code == 200
+        scripts = [{
+            "id": "script-revision-test", "node_id": node_id, "sort_order": 1, "block_type": "TALK",
+            "speaker": "主角", "text": "第一版台詞", "expression": "", "command": "", "background": "", "sound": "", "notes": "",
+        }]
+        assert client.put(f"/api/nodes/{node_id}/script-blocks", json=scripts).status_code == 200
+        effects = [{"id": "effect-revision-test", "node_id": node_id, "variable_id": variable_id, "sort_order": 1, "operation": "set", "value": "true", "timing": "exit"}]
+        assert client.put(f"/api/nodes/{node_id}/variable-effects", json=effects).status_code == 200
+
+        checkpoint = client.post(f"/api/nodes/{node_id}/revisions", json={"summary": "第一版完成"})
+        assert checkpoint.status_code == 200
+        checkpoint_data = checkpoint.json()
+        assert checkpoint_data["reason"] == "manual"
+        assert checkpoint_data["word_count"] == 5
+        assert checkpoint_data["script_count"] == 1
+        assert checkpoint_data["effect_count"] == 1
+
+        assert client.patch(f"/api/nodes/{node_id}", json={"title": "第二版標題"}).status_code == 200
+        assert client.put(f"/api/nodes/{node_id}/document", json={**document, "tiptap_json": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "第二版正文"}]}]}, "plain_text": "第二版正文"}).status_code == 200
+        detail = client.get(f"/api/nodes/{node_id}/revisions/{checkpoint_data['id']}")
+        assert detail.status_code == 200
+        assert detail.json()["snapshot"]["node"]["title"] == "版本測試"
+        assert detail.json()["current_snapshot"]["node"]["title"] == "第二版標題"
+
+        restored = client.post(f"/api/nodes/{node_id}/revisions/{checkpoint_data['id']}/restore")
+        assert restored.status_code == 200
+        assert restored.json()["reason"] == "restore"
+        assert client.get(f"/api/nodes/{node_id}/document").json()["plain_text"] == "第一版正文"
+        assert client.get(f"/api/nodes/{node_id}/script-blocks").json()[0]["text"] == "第一版台詞"
+        assert client.get(f"/api/nodes/{node_id}/variable-effects").json()[0]["value"] == "true"
+        node = next(item for item in client.get("/api/projects/project-yumachi/graph").json()["nodes"] if item["id"] == node_id)
+        assert node["title"] == "版本測試"
+        reasons = [item["reason"] for item in client.get(f"/api/nodes/{node_id}/revisions").json()[:2]]
+        assert reasons == ["restore", "pre_restore"]
+    finally:
+        client.delete(f"/api/nodes/{node_id}")
 
 
 def test_all_supported_node_types_round_trip_and_unknown_type_is_rejected():
