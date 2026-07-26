@@ -1,5 +1,5 @@
 import { seedGraph, seedScripts } from './data/seed'
-import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, Location, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
+import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, Location, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
 
 let activeProjectId = localStorage.getItem('story-planner-active-project') || 'project-yumachi'
 
@@ -189,6 +189,24 @@ export async function saveScripts(nodeId: string, blocks: ScriptBlock[]): Promis
 
 export async function fetchNodeRevisions(nodeId: string): Promise<NodeRevisionSummary[]> {
   return request<NodeRevisionSummary[]>(`/api/nodes/${nodeId}/revisions`)
+}
+
+export async function fetchProjectRevisions(filters: {
+  q?: string
+  reason?: NodeRevisionReason | ''
+  chapterId?: string
+  nodeId?: string
+  limit?: number
+  offset?: number
+} = {}): Promise<ProjectRevisionPage> {
+  const params = new URLSearchParams()
+  if (filters.q?.trim()) params.set('q', filters.q.trim())
+  if (filters.reason) params.set('reason', filters.reason)
+  if (filters.chapterId) params.set('chapter_id', filters.chapterId)
+  if (filters.nodeId) params.set('node_id', filters.nodeId)
+  params.set('limit', String(filters.limit ?? 50))
+  params.set('offset', String(filters.offset ?? 0))
+  return request<ProjectRevisionPage>(`/api/projects/${activeProjectId}/revisions?${params}`)
 }
 
 export async function fetchNodeRevision(nodeId: string, revisionId: string): Promise<NodeRevisionDetail> {
