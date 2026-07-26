@@ -66,7 +66,10 @@ try {
         InstallRoot = $installRoot
     } | Format-List
 } finally {
-    if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+    if (-not $process.HasExited) {
+        Stop-Process -Id $process.Id -Force
+        $process.WaitForExit(10000) | Out-Null
+    }
     Remove-Item Env:\ARCADV_DATA_ROOT -ErrorAction SilentlyContinue
     Remove-Item Env:\ARCADV_NO_BROWSER -ErrorAction SilentlyContinue
 }
@@ -76,9 +79,25 @@ if ($uninstall.ExitCode -ne 0) { throw "解除安裝程式錯誤碼：$($uninsta
 Start-Sleep -Milliseconds 500
 
 if (Test-Path -LiteralPath $installRoot) {
-    Remove-Item -LiteralPath $installRoot -Recurse -Force
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        try {
+            Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction Stop
+            break
+        } catch {
+            if ($attempt -eq 19) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
 }
 if (Test-Path -LiteralPath $dataRoot) {
-    Remove-Item -LiteralPath $dataRoot -Recurse -Force
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        try {
+            Remove-Item -LiteralPath $dataRoot -Recurse -Force -ErrorAction Stop
+            break
+        } catch {
+            if ($attempt -eq 19) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
 }
 Write-Host '安裝、啟動與解除安裝驗收通過。' -ForegroundColor Green

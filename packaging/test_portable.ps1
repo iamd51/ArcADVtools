@@ -75,13 +75,24 @@ try {
     }
     throw
 } finally {
-    if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+    if (-not $process.HasExited) {
+        Stop-Process -Id $process.Id -Force
+        $process.WaitForExit(10000) | Out-Null
+    }
     Remove-Item Env:\ARCADV_DATA_ROOT -ErrorAction SilentlyContinue
     Remove-Item Env:\ARCADV_NO_BROWSER -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $qaResolved) {
         if (-not $qaResolved.StartsWith($tempResolved, [System.StringComparison]::OrdinalIgnoreCase)) {
             throw 'Refusing to remove QA data outside the temporary directory.'
         }
-        Remove-Item -LiteralPath $qaResolved -Recurse -Force
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            try {
+                Remove-Item -LiteralPath $qaResolved -Recurse -Force -ErrorAction Stop
+                break
+            } catch {
+                if ($attempt -eq 19) { throw }
+                Start-Sleep -Milliseconds 250
+            }
+        }
     }
 }
