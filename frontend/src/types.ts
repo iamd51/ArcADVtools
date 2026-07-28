@@ -177,7 +177,35 @@ export interface AssetRecord {
   width: number
   height: number
   status: string
+  annotation_count: number
   usages: Array<{ entity_id: string; usage_role: string; label: string }>
+}
+
+export type ImageAnnotationType = 'arrow' | 'rectangle' | 'number' | 'text' | 'blur'
+
+export interface ImageAnnotation {
+  id: string
+  type: ImageAnnotationType
+  color: string
+  x: number
+  y: number
+  x2?: number
+  y2?: number
+  width?: number
+  height?: number
+  number?: number
+  text?: string
+}
+
+export interface ImageAnnotationDocument {
+  asset_id: string
+  name: string
+  url: string
+  width: number
+  height: number
+  version: 1
+  annotations: ImageAnnotation[]
+  updated_at: string
 }
 
 export interface ProjectSummary {
