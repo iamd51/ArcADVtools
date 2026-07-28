@@ -124,3 +124,31 @@ test('node history compares a checkpoint and restores its full content', async (
   }).toBe(checkpointText)
   expect(pageErrors).toEqual([])
 })
+
+test('project revision center filters across nodes and opens the requested comparison', async ({ page, request }) => {
+  const pageErrors = collectPageErrors(page)
+  const summary = `跨節點版本中心驗證 ${Date.now()}`
+  const checkpoint = await request.post('http://127.0.0.1:8000/api/nodes/node-sc002/revisions', { data: { summary } })
+  expect(checkpoint.ok()).toBeTruthy()
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+  await page.getByRole('button', { name: '版本', exact: true }).click()
+  await expect(page.getByRole('main', { name: '專案版本中心' })).toBeVisible()
+
+  await page.getByRole('textbox', { name: '搜尋版本' }).fill(summary)
+  await page.getByRole('combobox', { name: '版本類型' }).selectOption('manual')
+  const result = page.locator('.project-revision-scroll > button').filter({ hasText: summary })
+  await expect(result).toHaveCount(1)
+  await expect(result).toContainText('SC002')
+  await expect(page.getByRole('complementary', { name: '版本預覽' })).toContainText(summary)
+
+  await page.getByRole('button', { name: '開啟比較與還原' }).click()
+  await expect(page.getByRole('main', { name: 'SC002 民宿 完整編輯頁面' })).toBeVisible()
+  await expect(page.locator('.revision-detail-header')).toContainText(summary)
+  await expect(page.getByRole('button', { name: '返回版本中心' })).toBeVisible()
+
+  await page.getByRole('button', { name: '返回版本中心' }).click()
+  await expect(page.getByRole('main', { name: '專案版本中心' })).toBeVisible()
+  expect(pageErrors).toEqual([])
+})
