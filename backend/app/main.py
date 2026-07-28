@@ -5,6 +5,7 @@ import hashlib
 import html
 import io
 import json
+import math
 import mimetypes
 import os
 import re
@@ -264,7 +265,7 @@ with SessionLocal() as initial_session:
         backfill_seed_assets(initial_session)
         initial_session.commit()
 
-app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.3")
+app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.4")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "https://www.figma.com", "https://figma.com", "null"],
@@ -293,6 +294,7 @@ CHARACTER_FIELDS = ["id", "name", "role", "description", "notes", "status"]
 LOCATION_FIELDS = ["id", "name", "region", "description", "notes", "status"]
 REVISION_FIELDS = ["id", "node_id", "sequence", "reason", "summary", "content_hash", "restored_from_id", "created_at"]
 REVISION_RETENTION = 100
+ANNOTATION_TYPES = {"arrow", "rectangle", "number", "text", "blur"}
 
 
 def row_dict(row: Any, fields: list[str]) -> dict[str, Any]:
@@ -1251,6 +1253,104 @@ def use_asset_in_node(session: Session, asset: Asset, entity_id: str, usage_role
         session.add(AssetUsage(id=f"usage-{uuid.uuid4()}", asset_id=asset.id, entity_type="story_node", entity_id=entity_id, usage_role=usage_role))
 
 
+def asset_annotation_document(asset: Asset) -> dict[str, Any]:
+    try:
+        value = json.loads(asset.annotation_json or "{}")
+    except json.JSONDecodeError:
+        value = {}
+    items = value.get("items", []) if isinstance(value, dict) else []
+    return {
+        "version": 1,
+        "items": items if isinstance(items, list) else [],
+        "updated_at": str(value.get("updated_at", "")) if isinstance(value, dict) else "",
+    }
+
+
+def asset_annotation_payload(asset: Asset) -> dict[str, Any]:
+    document = asset_annotation_document(asset)
+    return {
+        "asset_id": asset.id,
+        "name": asset.name,
+        "url": f"/project-assets/{Path(asset.web_path).name}",
+        "width": asset.width,
+        "height": asset.height,
+        "version": document["version"],
+        "annotations": document["items"],
+        "updated_at": document["updated_at"],
+    }
+
+
+def annotation_coordinate(item: dict[str, Any], key: str) -> float:
+    try:
+        value = float(item[key])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(400, f"Annotation {key} must be a number") from exc
+    if not math.isfinite(value) or value < 0 or value > 1:
+        raise HTTPException(400, f"Annotation {key} must be between 0 and 1")
+    return round(value, 6)
+
+
+def normalize_annotation(item: Any, index: int) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        raise HTTPException(400, "Each annotation must be an object")
+    kind = str(item.get("type", ""))
+    if kind not in ANNOTATION_TYPES:
+        raise HTTPException(400, f"Unsupported annotation type: {kind or 'empty'}")
+    annotation_id = str(item.get("id", "")).strip() or f"annotation-{uuid.uuid4()}"
+    if len(annotation_id) > 100:
+        raise HTTPException(400, "Annotation id is too long")
+    color = str(item.get("color", "#ef4444"))
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        raise HTTPException(400, "Annotation color must use #RRGGBB")
+    normalized: dict[str, Any] = {
+        "id": annotation_id,
+        "type": kind,
+        "color": color.lower(),
+        "x": annotation_coordinate(item, "x"),
+        "y": annotation_coordinate(item, "y"),
+    }
+    if kind == "arrow":
+        normalized["x2"] = annotation_coordinate(item, "x2")
+        normalized["y2"] = annotation_coordinate(item, "y2")
+    if kind in {"rectangle", "blur"}:
+        normalized["width"] = annotation_coordinate(item, "width")
+        normalized["height"] = annotation_coordinate(item, "height")
+        if normalized["width"] <= 0 or normalized["height"] <= 0:
+            raise HTTPException(400, "Annotation size must be greater than zero")
+        if normalized["x"] + normalized["width"] > 1.000001 or normalized["y"] + normalized["height"] > 1.000001:
+            raise HTTPException(400, "Annotation rectangle must stay inside the image")
+    if kind == "number":
+        try:
+            number = int(item.get("number", index + 1))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, "Annotation number must be an integer") from exc
+        if number < 1 or number > 999:
+            raise HTTPException(400, "Annotation number must be between 1 and 999")
+        normalized["number"] = number
+    if kind == "text":
+        text_value = str(item.get("text", "")).strip()
+        if not text_value:
+            raise HTTPException(400, "Text annotation cannot be empty")
+        if len(text_value) > 300:
+            raise HTTPException(400, "Text annotation is too long")
+        normalized["text"] = text_value
+    return normalized
+
+
+def cover_asset_for_node(session: Session, node_id: str) -> Asset | None:
+    usage = session.scalar(select(AssetUsage).where(
+        AssetUsage.entity_type == "story_node",
+        AssetUsage.entity_id == node_id,
+        AssetUsage.usage_role == "cover",
+    ).limit(1))
+    return session.get(Asset, usage.asset_id) if usage else None
+
+
+def cover_annotations_for_node(session: Session, node_id: str) -> list[dict[str, Any]]:
+    asset = cover_asset_for_node(session, node_id)
+    return asset_annotation_document(asset)["items"] if asset else []
+
+
 @app.post("/api/projects/{project_id}/assets/import")
 async def import_asset(project_id: str, file: UploadFile = File(...), entity_id: str = Form(""), usage_role: str = Form("cover")) -> dict[str, Any]:
     data = await file.read()
@@ -1307,6 +1407,44 @@ def use_asset(asset_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {"id": asset_id, "url": url, "usage_role": usage_role}
 
 
+@app.get("/api/assets/{asset_id}/annotations")
+def get_asset_annotations(asset_id: str) -> dict[str, Any]:
+    with SessionLocal() as session:
+        asset = session.get(Asset, asset_id)
+        if not asset:
+            raise HTTPException(404, "Asset not found")
+        return asset_annotation_payload(asset)
+
+
+@app.get("/api/nodes/{node_id}/cover-annotations")
+def get_node_cover_annotations(node_id: str) -> dict[str, Any]:
+    with SessionLocal() as session:
+        if not session.get(StoryNode, node_id):
+            raise HTTPException(404, "Node not found")
+        asset = cover_asset_for_node(session, node_id)
+        if not asset:
+            raise HTTPException(404, "Node cover is not a managed asset")
+        return asset_annotation_payload(asset)
+
+
+@app.put("/api/assets/{asset_id}/annotations")
+def put_asset_annotations(asset_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    items = payload.get("annotations", [])
+    if not isinstance(items, list):
+        raise HTTPException(400, "Annotations must be a list")
+    if len(items) > 200:
+        raise HTTPException(400, "An image can contain at most 200 annotations")
+    normalized = [normalize_annotation(item, index) for index, item in enumerate(items)]
+    updated_at = now_iso()
+    with SessionLocal.begin() as session:
+        asset = session.get(Asset, asset_id)
+        if not asset:
+            raise HTTPException(404, "Asset not found")
+        asset.annotation_json = json.dumps({"version": 1, "items": normalized, "updated_at": updated_at}, ensure_ascii=False, separators=(",", ":"))
+    with SessionLocal() as session:
+        return asset_annotation_payload(session.get(Asset, asset_id))
+
+
 @app.get("/api/projects/{project_id}/assets")
 def list_assets(project_id: str) -> list[dict[str, Any]]:
     with SessionLocal() as session:
@@ -1323,6 +1461,7 @@ def list_assets(project_id: str) -> list[dict[str, Any]]:
                 "width": asset.width,
                 "height": asset.height,
                 "status": asset.status,
+                "annotation_count": len(asset_annotation_document(asset)["items"]),
                 "usages": [{
                     "entity_id": usage.entity_id,
                     "usage_role": usage.usage_role,
@@ -1562,6 +1701,10 @@ def figma_publish_payload(session: Session, project_id: str) -> dict[str, Any]:
     chapter_titles = {chapter["id"]: chapter["title"] for chapter in graph["chapters"]}
     published_at = datetime.now().astimezone().isoformat(timespec="seconds")
     for node in graph["nodes"]:
+        cover_asset = cover_asset_for_node(session, node["id"])
+        node["cover_annotations"] = asset_annotation_document(cover_asset)["items"] if cover_asset else []
+        node["cover_width"] = cover_asset.width if cover_asset else 0
+        node["cover_height"] = cover_asset.height if cover_asset else 0
         cover_data_url = file_data_uri(str(node.pop("cover_url", "")))
         node["cover_data_url"] = cover_data_url if cover_data_url.startswith("data:image/") else ""
         node["chapter_title"] = chapter_titles.get(node["chapter_id"], "")
@@ -1663,6 +1806,10 @@ def export_payload(session: Session, project_id: str) -> dict[str, Any]:
         })
     for node in data["nodes"]:
         node["type_label"] = NODE_TYPE_LABELS.get(node["node_type"], node["node_type"])
+        cover_asset = cover_asset_for_node(session, node["id"])
+        node["cover_annotations"] = asset_annotation_document(cover_asset)["items"] if cover_asset else []
+        node["cover_width"] = cover_asset.width if cover_asset else 0
+        node["cover_height"] = cover_asset.height if cover_asset else 0
         node["cover_url"] = file_data_uri(node.get("cover_url", ""))
         document = session.get(NodeDocument, node["id"])
         node["document"] = document.plain_text if document else ""
@@ -1716,6 +1863,7 @@ def offline_html(data: dict[str, Any]) -> str:
     .hero{display:grid;grid-template-columns:1fr minmax(260px,460px);gap:28px;align-items:start}
     .eyebrow{color:var(--blue);font-weight:700;font-size:12px}h1{font-size:30px;margin:9px 0}
     .summary{font-size:16px;line-height:1.75;color:#465266}.cover{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;box-shadow:0 12px 35px #1a2e4a22}
+    .annotated-cover{display:grid;place-items:center;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0f1724;box-shadow:0 12px 35px #1a2e4a22}.annotation-image-plane{position:relative;overflow:hidden}.annotated-cover .cover{width:100%;height:100%;aspect-ratio:auto;border-radius:0;box-shadow:none}.export-annotation-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.export-annotation-blur{position:absolute;background:#6b728044;backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);border:1px solid #ffffff73}
     .meta{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.meta span{background:#fff;border:1px solid var(--line);border-radius:5px;padding:7px 10px;font-size:11px}
     article{background:#fff;border:1px solid #dde5ed;border-radius:9px;margin-top:16px;padding:20px}article h2{font-size:14px;margin:0 0 12px}
     article p{white-space:pre-wrap;line-height:1.9;font-family:"PMingLiU",serif}.document-body{font-family:"PMingLiU",serif;line-height:1.9}
@@ -1779,6 +1927,25 @@ def offline_html(data: dict[str, Any]) -> str:
       return String(value==null?'':value).replace(/[&<>"']/g,function(character){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]});
     }
     function short(value,length){const text=String(value||'');return text.length>length?text.slice(0,length-1)+'…':text}
+    function renderAnnotatedCover(node){
+      if(!node.cover_url)return '';
+      const items=Array.isArray(node.cover_annotations)?node.cover_annotations:[];
+      if(!items.length)return '<img class="cover" src="'+esc(node.cover_url)+'" alt="'+esc(node.title)+'">';
+      const imageRatio=Math.max(1,Number(node.cover_width)||16)/Math.max(1,Number(node.cover_height)||9);
+      const frameRatio=16/9;
+      const planeStyle=imageRatio>=frameRatio?'width:100%;height:'+(frameRatio/imageRatio*100)+'%':'height:100%;width:'+(imageRatio/frameRatio*100)+'%';
+      const blur=items.filter(function(item){return item.type==='blur'}).map(function(item){return '<span class="export-annotation-blur" style="left:'+Number(item.x)*100+'%;top:'+Number(item.y)*100+'%;width:'+Number(item.width)*100+'%;height:'+Number(item.height)*100+'%"></span>'}).join('');
+      const defs=items.map(function(item,index){return item.type==='arrow'?'<marker id="exportArrow'+index+'" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="'+esc(item.color)+'"/></marker>':''}).join('');
+      const shapes=items.map(function(item,index){
+        const x=Number(item.x)*100,y=Number(item.y)*100,color=esc(item.color||'#ef4444');
+        if(item.type==='arrow')return '<line x1="'+x+'" y1="'+y+'" x2="'+Number(item.x2)*100+'" y2="'+Number(item.y2)*100+'" stroke="'+color+'" stroke-width="1.4" vector-effect="non-scaling-stroke" marker-end="url(#exportArrow'+index+')"/>';
+        if(item.type==='rectangle')return '<rect x="'+x+'" y="'+y+'" width="'+Number(item.width)*100+'" height="'+Number(item.height)*100+'" rx="1" fill="none" stroke="'+color+'" stroke-width="1.4" vector-effect="non-scaling-stroke"/>';
+        if(item.type==='number')return '<g transform="translate('+x+' '+y+')"><circle r="3.8" fill="'+color+'" stroke="#fff" stroke-width=".7"/><text y="1.7" text-anchor="middle" fill="#fff" font-size="5" font-weight="800">'+esc(item.number)+'</text></g>';
+        if(item.type==='text')return '<text x="'+x+'" y="'+y+'" fill="'+color+'" stroke="#0009" stroke-width=".7" paint-order="stroke" font-size="5" font-weight="800">'+esc(item.text)+'</text>';
+        return '';
+      }).join('');
+      return '<div class="annotated-cover"><div class="annotation-image-plane" style="'+planeStyle+'"><img class="cover" src="'+esc(node.cover_url)+'" alt="'+esc(node.title)+'">'+blur+'<svg class="export-annotation-svg" viewBox="0 0 100 100" preserveAspectRatio="none"><defs>'+defs+'</defs>'+shapes+'</svg></div></div>';
+    }
     function goMap(){if(location.hash==='#/map')render();else location.hash='#/map'}
     function goNode(id){location.hash='#/node/'+encodeURIComponent(id)}
     function renderNav(query){
@@ -1936,7 +2103,7 @@ def offline_html(data: dict[str, Any]) -> str:
       const effects=node.variable_effects&&node.variable_effects.length?'<article><h2>流程與旗標變更</h2><table><thead><tr><th>時機</th><th>變數</th><th>操作</th><th>值</th></tr></thead><tbody>'+node.variable_effects.map(function(row){return '<tr><td>'+(row.timing==='enter'?'進入節點':'完成節點')+'</td><td>'+esc(row.variable_name)+'</td><td>'+esc(row.operation)+'</td><td>'+esc(row.value||'—')+'</td></tr>'}).join('')+'</tbody></table></article>':'';
       const scripts=node.scripts&&node.scripts.length?'<table><thead><tr><th>行</th><th>類型</th><th>角色</th><th>內容</th><th>背景</th><th>音效</th></tr></thead><tbody>'+node.scripts.map(function(row,index){return '<tr><td>'+(index+1)+'</td><td>'+esc(row.block_type)+'</td><td>'+esc(row.speaker)+'</td><td>'+esc(row.text)+'</td><td>'+esc(row.background)+'</td><td>'+esc(row.sound)+'</td></tr>'}).join('')+'</tbody></table>':'尚無開發腳本';
       const attachments=node.attachments&&node.attachments.length?'<article><h2>附件</h2>'+node.attachments.map(function(attachment){return '<p><a download="'+esc(attachment.name)+'" href="'+esc(attachment.data_url)+'">下載 '+esc(attachment.name)+'</a> · '+Math.ceil(attachment.size/1024)+' KB</p>'}).join('')+'</article>':'';
-      content.innerHTML='<div class="node-content"><div class="hero"><div><span class="eyebrow">'+esc(node.readable_id)+' · '+esc(node.type_label)+'</span><h1>'+esc(node.title)+'</h1><p class="summary">'+esc(node.summary)+'</p><div class="meta"><span>狀態｜'+esc(statusLabels[node.status]||node.status)+'</span><span>地點｜'+esc(node.location||'未設定')+'</span><span>時間｜'+esc(node.time||'未設定')+'</span><span>人物｜'+esc(node.characters||'未設定')+'</span></div></div>'+(node.cover_url?'<img class="cover" src="'+esc(node.cover_url)+'" alt="'+esc(node.title)+'">':'')+'</div><article><h2>場景目的</h2><p>'+esc(node.purpose||'尚未填寫')+'</p></article>'+effects+'<article><h2>劇情正文</h2><div class="document-body">'+(node.document_html||'<p>尚未撰寫正文</p>')+'</div></article><article><h2>開發腳本</h2>'+scripts+'</article>'+attachments+'</div>';
+      content.innerHTML='<div class="node-content"><div class="hero"><div><span class="eyebrow">'+esc(node.readable_id)+' · '+esc(node.type_label)+'</span><h1>'+esc(node.title)+'</h1><p class="summary">'+esc(node.summary)+'</p><div class="meta"><span>狀態｜'+esc(statusLabels[node.status]||node.status)+'</span><span>地點｜'+esc(node.location||'未設定')+'</span><span>時間｜'+esc(node.time||'未設定')+'</span><span>人物｜'+esc(node.characters||'未設定')+'</span></div></div>'+renderAnnotatedCover(node)+'</div><article><h2>場景目的</h2><p>'+esc(node.purpose||'尚未填寫')+'</p></article>'+effects+'<article><h2>劇情正文</h2><div class="document-body">'+(node.document_html||'<p>尚未撰寫正文</p>')+'</div></article><article><h2>開發腳本</h2>'+scripts+'</article>'+attachments+'</div>';
     }
     function render(){
       const route=location.hash||'#/map';
@@ -1962,6 +2129,67 @@ def offline_html(data: dict[str, Any]) -> str:
 </body>
 </html>"""
     return template.replace("__ARCADV_TITLE__", title).replace("__ARCADV_EXPORTED_AT__", exported_at).replace("__ARCADV_PROJECT_DATA__", encoded)
+
+
+def printable_annotated_cover(node: dict[str, Any]) -> str:
+    if not node.get("cover_url"):
+        return ""
+    cover_url = html.escape(str(node["cover_url"]), quote=True)
+    title = html.escape(str(node.get("title", "")), quote=True)
+    annotations = node.get("cover_annotations") if isinstance(node.get("cover_annotations"), list) else []
+    if not annotations:
+        return f'<img class="cover" src="{cover_url}" alt="{title}">'
+    image_ratio = max(1, int(node.get("cover_width") or 16)) / max(1, int(node.get("cover_height") or 9))
+    frame_ratio = 16 / 9
+    plane_style = f'width:100%;height:{frame_ratio / image_ratio * 100:.4f}%' if image_ratio >= frame_ratio else f'height:100%;width:{image_ratio / frame_ratio * 100:.4f}%'
+
+    blur_layers: list[str] = []
+    definitions: list[str] = []
+    shapes: list[str] = []
+    for index, annotation in enumerate(annotations):
+        kind = annotation.get("type")
+        x = float(annotation.get("x", 0)) * 100
+        y = float(annotation.get("y", 0)) * 100
+        color = html.escape(str(annotation.get("color", "#ef4444")), quote=True)
+        if kind == "blur":
+            blur_layers.append(
+                f'<span class="export-annotation-blur" style="left:{x:.4f}%;top:{y:.4f}%;'
+                f'width:{float(annotation.get("width", 0)) * 100:.4f}%;height:{float(annotation.get("height", 0)) * 100:.4f}%"></span>'
+            )
+        elif kind == "arrow":
+            marker_id = f"printArrow{index}"
+            definitions.append(
+                f'<marker id="{marker_id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
+                f'<path d="M0 0L10 5L0 10z" fill="{color}"/></marker>'
+            )
+            shapes.append(
+                f'<line x1="{x:.4f}" y1="{y:.4f}" x2="{float(annotation.get("x2", x / 100)) * 100:.4f}" '
+                f'y2="{float(annotation.get("y2", y / 100)) * 100:.4f}" stroke="{color}" stroke-width="1.4" '
+                f'vector-effect="non-scaling-stroke" marker-end="url(#{marker_id})"/>'
+            )
+        elif kind == "rectangle":
+            shapes.append(
+                f'<rect x="{x:.4f}" y="{y:.4f}" width="{float(annotation.get("width", 0)) * 100:.4f}" '
+                f'height="{float(annotation.get("height", 0)) * 100:.4f}" rx="1" fill="none" stroke="{color}" '
+                f'stroke-width="1.4" vector-effect="non-scaling-stroke"/>'
+            )
+        elif kind == "number":
+            number = html.escape(str(annotation.get("number", "")))
+            shapes.append(
+                f'<g transform="translate({x:.4f} {y:.4f})"><circle r="3.8" fill="{color}" stroke="#fff" stroke-width=".7"/>'
+                f'<text y="1.7" text-anchor="middle" fill="#fff" font-size="5" font-weight="800">{number}</text></g>'
+            )
+        elif kind == "text":
+            label = html.escape(str(annotation.get("text", "")))
+            shapes.append(
+                f'<text x="{x:.4f}" y="{y:.4f}" fill="{color}" stroke="#0009" stroke-width=".7" '
+                f'paint-order="stroke" font-size="5" font-weight="800">{label}</text>'
+            )
+    return (
+        f'<div class="annotated-cover"><div class="annotation-image-plane" style="{plane_style}"><img class="cover" src="{cover_url}" alt="{title}">'
+        f'{"".join(blur_layers)}<svg class="export-annotation-svg" viewBox="0 0 100 100" preserveAspectRatio="none">'
+        f'<defs>{"".join(definitions)}</defs>{"".join(shapes)}</svg></div></div>'
+    )
 
 
 def printable_html(data: dict[str, Any]) -> str:
@@ -1998,7 +2226,7 @@ def printable_html(data: dict[str, Any]) -> str:
             ("登場人物", node.get("characters") or "未設定"), ("條件", node.get("condition_expression") or "—"),
         ]
         meta_html = "".join(f'<div><dt>{escape(label)}</dt><dd>{escape(value)}</dd></div>' for label, value in meta)
-        cover = f'<img class="cover" src="{node["cover_url"]}" alt="{escape(node["title"])}">' if node.get("cover_url") else ""
+        cover = printable_annotated_cover(node)
         document = node.get("document_html") or '<p class="empty">尚未撰寫正文</p>'
         scripts = node.get("scripts", [])
         if scripts:
@@ -2037,7 +2265,7 @@ def printable_html(data: dict[str, Any]) -> str:
 
     project_name = escape(data["project"]["name"])
     return f'''<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>{project_name}｜劇情大綱</title><style>
-@page{{size:A4;margin:15mm 13mm 17mm}}*{{box-sizing:border-box}}html{{print-color-adjust:exact;-webkit-print-color-adjust:exact}}body{{margin:0;color:#172033;font-family:"Microsoft JhengHei","Noto Sans TC",sans-serif;font-size:10.5pt;line-height:1.65}}.cover-page{{height:255mm;display:flex;flex-direction:column;justify-content:center;padding:16mm;border-top:5px solid #176fe5}}.cover-page .brand{{color:#176fe5;font-weight:700;letter-spacing:.14em}}.cover-page h1{{font-size:34pt;line-height:1.2;margin:10mm 0 4mm}}.cover-page p{{font-size:14pt;color:#596579}}.cover-page dl{{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm;margin-top:24mm}}.cover-page dl div{{border-top:1px solid #cad5e2;padding-top:3mm}}dt{{color:#69768a;font-size:8.5pt}}dd{{margin:1mm 0 0;font-weight:600}}.outline{{break-before:page}}.outline>h1{{font-size:22pt;margin:0 0 5mm}}table{{width:100%;border-collapse:collapse;font-size:8.5pt}}th,td{{border:1px solid #d9e1ea;padding:2.2mm;vertical-align:top}}th{{background:#edf4fc;color:#24415f;text-align:left}}.node-page{{break-before:page}}.node-heading{{display:grid;grid-template-columns:1fr 58mm;gap:8mm;align-items:start;border-bottom:1px solid #d8e1ea;padding-bottom:6mm}}.node-heading>div>span{{color:#176fe5;font-size:9pt;font-weight:700;letter-spacing:.04em}}.node-heading h1{{font-size:24pt;line-height:1.2;margin:2mm 0 3mm}}.node-heading p{{margin:0;color:#526075;font-size:11pt}}.cover{{display:block;width:58mm;height:35mm;object-fit:cover;border-radius:2mm}}.meta-grid{{display:grid;grid-template-columns:repeat(3,1fr);margin:5mm 0;border:1px solid #dfe5ec;border-radius:2mm;overflow:hidden}}.meta-grid div{{padding:2.6mm 3mm;border-right:1px solid #e3e8ee;border-bottom:1px solid #e3e8ee}}.meta-grid div:nth-child(3n){{border-right:0}}.meta-grid div:nth-last-child(-n+3){{border-bottom:0}}.design-grid{{display:grid;grid-template-columns:1fr 1fr;gap:7mm}}.purpose,.content-block{{margin-top:5mm;break-inside:auto}}h2{{font-size:11pt;margin:0 0 2mm;padding-left:2.5mm;border-left:3px solid #176fe5}}p{{margin:0 0 2.5mm;white-space:pre-wrap}}.document-body{{font-family:"PMingLiU","Noto Serif TC",serif;font-size:11pt;line-height:1.9}}.document-body h1,.document-body h2,.document-body h3{{border:0;padding:0}}.document-body img{{display:block;max-width:100%;max-height:120mm;margin:4mm auto;border-radius:2mm}}.document-body table{{margin:3mm 0}}.scripts{{font-size:7.5pt;table-layout:fixed}}.scripts th:nth-child(1){{width:7mm}}.scripts th:nth-child(2){{width:13mm}}.scripts th:nth-child(3){{width:18mm}}.scripts th:nth-child(5),.scripts th:nth-child(6){{width:20mm}}.scripts th:nth-child(7){{width:26mm}}.scripts td{{overflow-wrap:anywhere}}.empty{{color:#8a95a4;font-style:italic}}a{{color:#176fe5}}blockquote{{margin:3mm 0;padding:2mm 4mm;border-left:3px solid #9bbce1;background:#f4f8fc}}ul,ol{{padding-left:6mm}}
+@page{{size:A4;margin:15mm 13mm 17mm}}*{{box-sizing:border-box}}html{{print-color-adjust:exact;-webkit-print-color-adjust:exact}}body{{margin:0;color:#172033;font-family:"Microsoft JhengHei","Noto Sans TC",sans-serif;font-size:10.5pt;line-height:1.65}}.cover-page{{height:255mm;display:flex;flex-direction:column;justify-content:center;padding:16mm;border-top:5px solid #176fe5}}.cover-page .brand{{color:#176fe5;font-weight:700;letter-spacing:.14em}}.cover-page h1{{font-size:34pt;line-height:1.2;margin:10mm 0 4mm}}.cover-page p{{font-size:14pt;color:#596579}}.cover-page dl{{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm;margin-top:24mm}}.cover-page dl div{{border-top:1px solid #cad5e2;padding-top:3mm}}dt{{color:#69768a;font-size:8.5pt}}dd{{margin:1mm 0 0;font-weight:600}}.outline{{break-before:page}}.outline>h1{{font-size:22pt;margin:0 0 5mm}}table{{width:100%;border-collapse:collapse;font-size:8.5pt}}th,td{{border:1px solid #d9e1ea;padding:2.2mm;vertical-align:top}}th{{background:#edf4fc;color:#24415f;text-align:left}}.node-page{{break-before:page}}.node-heading{{display:grid;grid-template-columns:1fr 58mm;gap:8mm;align-items:start;border-bottom:1px solid #d8e1ea;padding-bottom:6mm}}.node-heading>div>span{{color:#176fe5;font-size:9pt;font-weight:700;letter-spacing:.04em}}.node-heading h1{{font-size:24pt;line-height:1.2;margin:2mm 0 3mm}}.node-heading p{{margin:0;color:#526075;font-size:11pt}}.cover{{display:block;width:58mm;height:35mm;object-fit:cover;border-radius:2mm}}.annotated-cover{{display:grid;place-items:center;width:58mm;height:35mm;overflow:hidden;border-radius:2mm;background:#0f1724}}.annotation-image-plane{{position:relative;overflow:hidden}}.annotated-cover .cover{{width:100%;height:100%;border-radius:0}}.export-annotation-svg{{position:absolute;inset:0;width:100%;height:100%}}.export-annotation-blur{{position:absolute;background:#6b728044;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);border:.2mm solid #ffffff73}}.meta-grid{{display:grid;grid-template-columns:repeat(3,1fr);margin:5mm 0;border:1px solid #dfe5ec;border-radius:2mm;overflow:hidden}}.meta-grid div{{padding:2.6mm 3mm;border-right:1px solid #e3e8ee;border-bottom:1px solid #e3e8ee}}.meta-grid div:nth-child(3n){{border-right:0}}.meta-grid div:nth-last-child(-n+3){{border-bottom:0}}.design-grid{{display:grid;grid-template-columns:1fr 1fr;gap:7mm}}.purpose,.content-block{{margin-top:5mm;break-inside:auto}}h2{{font-size:11pt;margin:0 0 2mm;padding-left:2.5mm;border-left:3px solid #176fe5}}p{{margin:0 0 2.5mm;white-space:pre-wrap}}.document-body{{font-family:"PMingLiU","Noto Serif TC",serif;font-size:11pt;line-height:1.9}}.document-body h1,.document-body h2,.document-body h3{{border:0;padding:0}}.document-body img{{display:block;max-width:100%;max-height:120mm;margin:4mm auto;border-radius:2mm}}.document-body table{{margin:3mm 0}}.scripts{{font-size:7.5pt;table-layout:fixed}}.scripts th:nth-child(1){{width:7mm}}.scripts th:nth-child(2){{width:13mm}}.scripts th:nth-child(3){{width:18mm}}.scripts th:nth-child(5),.scripts th:nth-child(6){{width:20mm}}.scripts th:nth-child(7){{width:26mm}}.scripts td{{overflow-wrap:anywhere}}.empty{{color:#8a95a4;font-style:italic}}a{{color:#176fe5}}blockquote{{margin:3mm 0;padding:2mm 4mm;border-left:3px solid #9bbce1;background:#f4f8fc}}ul,ol{{padding-left:6mm}}
 </style></head><body><section class="cover-page"><span class="brand">敘事工坊 · STORY PLANNER</span><h1>{project_name}</h1><p>遊戲劇情大綱與開發腳本</p><dl><div><dt>匯出時間</dt><dd>{escape(data["exported_at"])}</dd></div><div><dt>章節</dt><dd>{len(data["chapters"])} 章</dd></div><div><dt>節點</dt><dd>{len(nodes)} 節點</dd></div></dl></section><section class="outline"><h1>劇情路線總覽</h1><table><thead><tr><th>節點</th><th>章節</th><th>標題</th><th>類型</th><th>下一節點</th></tr></thead><tbody>{"".join(outline_rows)}</tbody></table></section>{"".join(node_sections)}</body></html>'''
 
 
@@ -2473,7 +2701,7 @@ def export_xlsx(project_id: str) -> FileResponse:
             assets.append([asset.id, asset.kind, asset.name, "、".join(item.entity_id for item in usages), asset.status, asset.relative_path])
         revisions = workbook.create_sheet("06_修改資訊")
         revisions.append(["專案", "版本", "匯出時間", "資料格式"])
-        revisions.append([data["project"]["name"], "0.1.3", datetime.now().isoformat(timespec="minutes"), "storyproject schema 3"])
+        revisions.append([data["project"]["name"], "0.1.4", datetime.now().isoformat(timespec="minutes"), "storyproject schema 4"])
         for sheet in workbook.worksheets:
             style_sheet(sheet)
         path = EXPORTS / f"{data['project']['name']}_開發資料.xlsx"

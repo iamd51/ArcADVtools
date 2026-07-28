@@ -1,6 +1,6 @@
 # 資料庫 Schema 摘要
 
-目前 schema version：`3`；Alembic revision：`0003_node_revisions`。
+目前 schema version：`4`；Alembic revision：`0004_asset_annotations`。
 
 | 資料表 | 用途 |
 | --- | --- |
@@ -13,11 +13,11 @@
 | `variables` | 專案變數與旗標 |
 | `variable_effects` | 節點進入／完成時依序套用的變數操作與值 |
 | `node_revisions` | 節點屬性、正文、腳本與變數效果的版本快照 |
-| `assets` | 圖片素材及相對路徑、尺寸、hash |
+| `assets` | 圖片素材及相對路徑、尺寸、hash，以及不改寫原圖的 JSON 標註圖層 |
 | `asset_usages` | 素材引用實體與用途，可反查與整體替換 |
 | `attachments` | 節點一般附件的名稱、相對路徑、大小與 hash |
 
-新專案由 Alembic migration 建立資料表。既有 schema version 1 或 2 專案第一次開啟時會原地升級並補上缺少的資料表；未標記 revision 的舊專案會先核對必要資料表，再依現有 schema 安全標記並升級。若缺少必要資料表則拒絕開啟，避免把損壞的資料庫誤判為可升級版本。
+新專案由 Alembic migration 建立資料表。既有 schema version 1、2 或 3 專案第一次開啟時會原地升級並補上缺少的資料表或欄位；未標記 revision 的舊專案會先核對必要資料表，再依現有 schema 安全標記並升級。若缺少必要資料表則拒絕開啟，避免把損壞的資料庫誤判為可升級版本。
 
 開發新 migration：
 

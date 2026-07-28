@@ -22,6 +22,7 @@
 
 - SQLite 保存專案、章節、節點、連線、正文、腳本、變數、素材、引用與附件中繼資料。
 - 圖片原檔、網頁版及縮圖保存於專案目錄，資料庫只保存相對路徑。
+- 圖片標註以素材層級的 normalized JSON overlay 保存；箭頭、矩形、編號、文字與模糊區域不會寫回原始圖片，同一素材的所有引用共用標註。
 - 一般附件保存於 `attachments/`；下載端點會驗證解析後路徑仍在專案目錄內。
 - 節點位置於 drag end 保存；文字欄位以 debounce PATCH 保存。
 - 路線圖節點與連線都由 Zustand 保存選取狀態；連線標籤與條件欄位以 debounce PATCH 保存，Delete 操作經確認後同步刪除。
@@ -37,12 +38,12 @@
 
 ## 匯出
 
-- HTML：單一 `index.html` 內嵌 CSS、JS 與 JSON，能直接以 `file://` 開啟。
+- HTML：單一 `index.html` 內嵌 CSS、JS 與 JSON，能直接以 `file://` 開啟；節點封面的圖片標註會在閱讀頁疊加呈現。
 - XLSX：由相同資料模型產生六張工作表。
-- PDF：與離線網頁共用 `export_payload` 與 Tiptap HTML 轉換，再由 Playwright 驅動本機 Edge／Chrome 輸出含封面、路線總覽及逐節點內容的 A4 文件。
+- PDF：與離線網頁共用 `export_payload` 與 Tiptap HTML 轉換，再由 Playwright 驅動本機 Edge／Chrome 輸出含封面、路線總覽、圖片標註及逐節點內容的 A4 文件。
 - STORYZIP：以 SQLite backup API 取得一致資料庫快照，再與 manifest、素材及附件封裝；還原前檢查必要檔案與 zip-slip 路徑。
-- FIGMA：保存版本化 JSON 快照，包含節點座標、封面、摘要、章節、連線、變數與旗標效果；接收器以專案 ID／revision 標記根 Frame，同一專案再次匯入時替換舊 Frame。
+- FIGMA：保存版本化 JSON 快照，包含節點座標、封面、圖片標註、摘要、章節、連線、變數與旗標效果；接收器以專案 ID／revision 標記根 Frame，同一專案再次匯入時替換舊 Frame。
 
 ## 下一階段
 
-Google Sheets 單向發佈、圖片標註、靜態版獨立 build target 與 Windows 程式碼簽章。
+Google Sheets 單向發佈、靜態版獨立 build target 與 Windows 程式碼簽章。

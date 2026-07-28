@@ -184,3 +184,58 @@ test('route focus combines a selected origin, direction, and character filter', 
   await expect(canvasNodes).toHaveCount(8)
   expect(pageErrors).toEqual([])
 })
+
+test('image annotations create all tools, persist, and appear in offline export', async ({ page, request }) => {
+  const pageErrors = collectPageErrors(page)
+  const assetId = 'asset-seed-inn'
+  const cleared = await request.put(`http://127.0.0.1:8000/api/assets/${assetId}/annotations`, { data: { annotations: [] } })
+  expect(cleared.ok()).toBeTruthy()
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+  await page.getByRole('button', { name: '標註圖片', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '圖片標註編輯器' })).toBeVisible()
+
+  const stage = page.getByTestId('annotation-stage')
+  const box = await stage.boundingBox()
+  expect(box).not.toBeNull()
+  if (!box) throw new Error('Annotation stage did not have a bounding box')
+
+  const draw = async (toolName: string, start: [number, number], end: [number, number]) => {
+    await page.getByRole('button', { name: toolName }).click()
+    await page.mouse.move(box.x + box.width * start[0], box.y + box.height * start[1])
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width * end[0], box.y + box.height * end[1], { steps: 5 })
+    await page.mouse.up()
+  }
+
+  await draw('箭頭 拖曳指出重點', [.12, .2], [.42, .38])
+  await draw('矩形 框出畫面區域', [.55, .18], [.8, .42])
+  await page.getByRole('button', { name: '編號 點擊放置順序' }).click()
+  await stage.click({ position: { x: box.width * .48, y: box.height * .72 } })
+  await page.getByRole('button', { name: '文字 點擊加入說明' }).click()
+  await stage.click({ position: { x: box.width * .58, y: box.height * .58 } })
+  await page.getByRole('textbox', { name: '文字', exact: true }).fill('美術：加強門口冷光')
+  await draw('模糊 拖曳遮蔽內容', [.08, .7], [.28, .86])
+
+  await expect(page.getByText('5 個標註', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '儲存標註', exact: true }).click()
+  await expect(page.getByText('所有標註已儲存', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '關閉圖片標註' }).click()
+  await expect(page.getByRole('button', { name: /標註圖片 5/ })).toBeVisible()
+
+  await page.getByRole('button', { name: /標註圖片 5/ }).click()
+  await expect(page.getByRole('button', { name: '美術：加強門口冷光 標註 4', exact: true })).toBeVisible()
+  await expect(page.getByText('5 個標註', { exact: true })).toBeVisible()
+
+  const annotationsResponse = await request.get(`http://127.0.0.1:8000/api/assets/${assetId}/annotations`)
+  expect(annotationsResponse.ok()).toBeTruthy()
+  const annotations = (await annotationsResponse.json()).annotations as Array<{ type: string; text?: string }>
+  expect(annotations.map((item) => item.type).sort()).toEqual(['arrow', 'blur', 'number', 'rectangle', 'text'])
+  expect(annotations.find((item) => item.type === 'text')?.text).toBe('美術：加強門口冷光')
+
+  const exported = await request.get('http://127.0.0.1:8000/api/projects/project-yumachi/exports/html')
+  expect(exported.ok()).toBeTruthy()
+  expect(await exported.text()).toContain('美術：加強門口冷光')
+  expect(pageErrors).toEqual([])
+})

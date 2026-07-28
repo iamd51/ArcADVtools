@@ -4,7 +4,7 @@ import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import ImageExtension from '@tiptap/extension-image'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
-import { Bold, Check, Columns3, Image as ImageIcon, Italic, Link as LinkIcon, Link2Off, List, ListOrdered, Plus, RefreshCw, Rows3, SlidersHorizontal, Table2, Trash2, Underline, Undo2, Redo2, X } from 'lucide-react'
+import { Bold, Check, Columns3, Image as ImageIcon, Italic, Link as LinkIcon, Link2Off, List, ListOrdered, Plus, RefreshCw, Rows3, ScanLine, SlidersHorizontal, Table2, Trash2, Underline, Undo2, Redo2, X } from 'lucide-react'
 import { fetchAssets, fetchDocument, fetchScripts, importAsset, removeAsset, replaceAsset, saveDocument, saveScripts, useAsset } from '../api'
 import { useStoryStore } from '../store'
 import type { AssetRecord, ScriptBlock } from '../types'
@@ -12,6 +12,7 @@ import { VariableEffectsEditor } from './VariableEffectsEditor'
 
 const AssetPicker = lazy(() => import('./AssetPicker').then((module) => ({ default: module.AssetPicker })))
 const RevisionHistoryPanel = lazy(() => import('./RevisionHistoryPanel').then((module) => ({ default: module.RevisionHistoryPanel })))
+const ImageAnnotationEditor = lazy(() => import('./ImageAnnotationEditor').then((module) => ({ default: module.ImageAnnotationEditor })))
 
 type Tab = 'design' | 'body' | 'script' | 'flow' | 'assets' | 'history'
 
@@ -28,6 +29,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const [loading, setLoading] = useState(false)
   const [assets, setAssets] = useState<AssetRecord[]>([])
   const [replacingAsset, setReplacingAsset] = useState<string | null>(null)
+  const [annotatingAssetId, setAnnotatingAssetId] = useState<string | null>(null)
   const [inlinePickerOpen, setInlinePickerOpen] = useState(false)
   const [linkPanelOpen, setLinkPanelOpen] = useState(false)
   const [linkUrl, setLinkUrl] = useState('')
@@ -305,14 +307,15 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
       {activeTab === 'flow' && <VariableEffectsEditor nodeId={node.id} />}
       {activeTab === 'history' && <Suspense fallback={<div className="revision-detail-empty">載入版本工具…</div>}><RevisionHistoryPanel nodeId={node.id} initialRevisionId={revisionTargetId ?? ''} onBeforeAction={forceSave} onRestored={async () => { await reloadGraph(); setContentRefreshKey((value) => value + 1) }} /></Suspense>}
       {activeTab === 'assets' && <div className="asset-library-grid">
-        {(assets.length ? assets : coverAssets.map((item) => ({ id: item.id, name: item.title, url: String(item.cover_url), thumbnail_url: String(item.cover_url), kind: 'scene', width: 0, height: 0, status: item.status, usages: [{ entity_id: item.id, usage_role: 'cover', label: `${item.readable_id} ${item.title}` }] }))).map((asset) => (
+        {(assets.length ? assets : coverAssets.map((item) => ({ id: item.id, name: item.title, url: String(item.cover_url), thumbnail_url: String(item.cover_url), kind: 'scene', width: 0, height: 0, status: item.status, annotation_count: 0, usages: [{ entity_id: item.id, usage_role: 'cover', label: `${item.readable_id} ${item.title}` }] }))).map((asset) => (
           <figure key={asset.id}>
             <img src={asset.thumbnail_url} alt={asset.name} />
-            <figcaption><strong>{asset.name}</strong><span>{asset.usages.length ? asset.usages.map((usage) => usage.label).join('、') : '尚未引用'}</span><label className="replace-asset"><RefreshCw size={12} />{replacingAsset === asset.id ? '替換中…' : '替換所有引用'}<input hidden type="file" accept="image/*" disabled={replacingAsset === asset.id} onChange={(event) => void updateAssetFile(asset, event.target.files?.[0])} /></label>{!asset.usages.length && <button className="delete-unused-asset" onClick={() => void deleteUnusedAsset(asset)}><Trash2 size={12} />刪除未使用素材</button>}</figcaption>
+            <figcaption><strong>{asset.name}</strong><span>{asset.usages.length ? asset.usages.map((usage) => usage.label).join('、') : '尚未引用'}</span><button className="annotate-asset" onClick={() => setAnnotatingAssetId(asset.id)}><ScanLine size={12} />圖片標註{asset.annotation_count > 0 && <i>{asset.annotation_count}</i>}</button><label className="replace-asset"><RefreshCw size={12} />{replacingAsset === asset.id ? '替換中…' : '替換所有引用'}<input hidden type="file" accept="image/*" disabled={replacingAsset === asset.id} onChange={(event) => void updateAssetFile(asset, event.target.files?.[0])} /></label>{!asset.usages.length && <button className="delete-unused-asset" onClick={() => void deleteUnusedAsset(asset)}><Trash2 size={12} />刪除未使用素材</button>}</figcaption>
           </figure>
         ))}
       </div>}
       {inlinePickerOpen && <Suspense fallback={null}><AssetPicker open title="插入正文圖片" confirmLabel="插入圖片" onClose={() => setInlinePickerOpen(false)} onSelect={insertExistingImage} onUpload={insertUploadedImage} /></Suspense>}
+      {annotatingAssetId && <Suspense fallback={null}><ImageAnnotationEditor assetId={annotatingAssetId} onClose={() => setAnnotatingAssetId(null)} onSaved={(count) => setAssets((items) => items.map((item) => item.id === annotatingAssetId ? { ...item, annotation_count: count } : item))} /></Suspense>}
     </section>
   )
 }

@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Download, FileText, GitBranch, ImagePlus, Link2, LoaderCircle, Paperclip, Pin, Trash2, X } from 'lucide-react'
-import { fetchAttachments, importAsset, removeAttachment, uploadAttachment, useAsset } from '../api'
+import { ArrowRight, Download, FileText, GitBranch, ImagePlus, Link2, LoaderCircle, Paperclip, Pin, ScanLine, Trash2, X } from 'lucide-react'
+import { fetchAttachments, fetchCoverAnnotations, importAsset, removeAttachment, uploadAttachment, useAsset } from '../api'
 import { STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
 import { useStoryStore } from '../store'
 import type { NodeAttachment, StoryNodeData } from '../types'
 
 const AssetPicker = lazy(() => import('./AssetPicker').then((module) => ({ default: module.AssetPicker })))
+const ImageAnnotationEditor = lazy(() => import('./ImageAnnotationEditor').then((module) => ({ default: module.ImageAnnotationEditor })))
 
 function Field({ label, children, wide = false }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return <label className={`inspector-field ${wide ? 'wide' : ''}`}><span>{label}</span>{children}</label>
@@ -26,6 +27,8 @@ export function Inspector() {
   const [attachmentBusy, setAttachmentBusy] = useState(false)
   const [attachments, setAttachments] = useState<NodeAttachment[]>([])
   const [assetPickerOpen, setAssetPickerOpen] = useState(false)
+  const [annotationEditorOpen, setAnnotationEditorOpen] = useState(false)
+  const [annotationCount, setAnnotationCount] = useState(0)
   const node = graph?.nodes.find((item) => item.id === selectedNodeId)
   const edge = graph?.edges.find((item) => item.id === selectedEdgeId)
 
@@ -35,6 +38,13 @@ export function Inspector() {
     fetchAttachments(selectedNodeId).then((items) => { if (current) setAttachments(items) }).catch(() => { if (current) setAttachments([]) })
     return () => { current = false }
   }, [selectedNodeId])
+
+  useEffect(() => {
+    if (!selectedNodeId || !node?.cover_url) { setAnnotationCount(0); return }
+    let current = true
+    fetchCoverAnnotations(selectedNodeId).then((value) => { if (current) setAnnotationCount(value.annotations.length) }).catch(() => { if (current) setAnnotationCount(0) })
+    return () => { current = false }
+  }, [node?.cover_url, selectedNodeId])
 
   const flow = useMemo(() => {
     if (!graph || !node) return { prev: [], next: [] }
@@ -135,7 +145,7 @@ export function Inspector() {
             <button className="dropzone" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void uploadCover(event.dataTransfer.files[0]) }} onClick={() => fileRef.current?.click()}><ImagePlus size={22} /><span>{uploading ? '匯入中…' : '拖曳圖片到這裡\n／點擊選擇圖片'}</span></button>
             <input ref={fileRef} hidden type="file" accept="image/*" onChange={(event) => void uploadCover(event.target.files?.[0])} />
           </div>
-          <button className="asset-library-button" onClick={() => setAssetPickerOpen(true)}><ImagePlus size={14} />從素材庫選擇</button>
+          <div className="asset-section-actions"><button className="asset-library-button" onClick={() => setAssetPickerOpen(true)}><ImagePlus size={14} />從素材庫選擇</button>{node.cover_url && <button className="annotation-open-button" onClick={() => setAnnotationEditorOpen(true)}><ScanLine size={14} />標註圖片{annotationCount > 0 && <i>{annotationCount}</i>}</button>}</div>
         </section>
         <section className="attachment-section">
           <h3>附件</h3>
@@ -149,6 +159,7 @@ export function Inspector() {
         <section className="danger-section"><button onClick={() => { if (confirm(`確定刪除 ${node.readable_id} ${node.title}？相關連線也會移除。`)) void deleteSelected() }}><Trash2 size={15} />刪除節點</button></section>
       </div>
       {assetPickerOpen && <Suspense fallback={null}><AssetPicker open title="選擇節點封面" confirmLabel="套用封面" onClose={() => setAssetPickerOpen(false)} onSelect={(asset) => chooseCover(asset.id)} onUpload={uploadCover} /></Suspense>}
+      {annotationEditorOpen && <Suspense fallback={null}><ImageAnnotationEditor nodeId={node.id} onClose={() => setAnnotationEditorOpen(false)} onSaved={setAnnotationCount} /></Suspense>}
     </aside>
   )
 }

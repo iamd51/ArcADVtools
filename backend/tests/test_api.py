@@ -42,6 +42,8 @@ def test_migration_upgrades_existing_schema_with_latest_tables(tmp_path):
     try:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"variable_effects", "node_revisions"}.issubset(tables)
+        asset_columns = {row[1] for row in connection.execute("PRAGMA table_info(assets)")}
+        assert "annotation_json" in asset_columns
     finally:
         connection.close()
 
@@ -73,6 +75,25 @@ def test_migration_recovers_unstamped_version_two_database(tmp_path):
     try:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "node_revisions" in tables
+    finally:
+        connection.close()
+
+
+def test_migration_recovers_unstamped_version_three_database(tmp_path):
+    database = tmp_path / "unstamped-version-three.db"
+    config = migration_config(database)
+    command.upgrade(config, "0003_node_revisions")
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("DROP TABLE alembic_version")
+        connection.commit()
+    finally:
+        connection.close()
+    assert migrate_database(database) == SCHEMA_REVISION
+    connection = sqlite3.connect(database)
+    try:
+        asset_columns = {row[1] for row in connection.execute("PRAGMA table_info(assets)")}
+        assert "annotation_json" in asset_columns
     finally:
         connection.close()
 
@@ -276,6 +297,57 @@ def test_export_html_xlsx_and_pdf():
     assert pdf.headers["content-type"].startswith("application/pdf")
     assert pdf.content.startswith(b"%PDF")
     assert len(pdf.content) > 20_000
+
+
+def test_image_annotations_are_non_destructive_and_exported():
+    asset_id = "asset-seed-inn"
+    initial = client.get(f"/api/assets/{asset_id}/annotations")
+    assert initial.status_code == 200
+    original_document = initial.json()["annotations"]
+    image_url = initial.json()["url"]
+    original_image = client.get(image_url).content
+    annotations = [
+        {"id": "annotation-arrow", "type": "arrow", "color": "#ef4444", "x": .12, "y": .18, "x2": .44, "y2": .36},
+        {"id": "annotation-rectangle", "type": "rectangle", "color": "#f59e0b", "x": .54, "y": .14, "width": .28, "height": .25},
+        {"id": "annotation-number", "type": "number", "color": "#176fe5", "x": .32, "y": .68, "number": 3},
+        {"id": "annotation-text", "type": "text", "color": "#22c55e", "x": .52, "y": .72, "text": "美術重點"},
+        {"id": "annotation-blur", "type": "blur", "color": "#ffffff", "x": .05, "y": .76, "width": .18, "height": .14},
+    ]
+    try:
+        saved = client.put(f"/api/assets/{asset_id}/annotations", json={"annotations": annotations})
+        assert saved.status_code == 200
+        assert saved.json()["annotations"] == annotations
+        assert client.get(image_url).content == original_image
+
+        assets = client.get("/api/projects/project-yumachi/assets").json()
+        assert next(item for item in assets if item["id"] == asset_id)["annotation_count"] == 5
+        by_node = client.get("/api/nodes/node-sc002/cover-annotations")
+        assert by_node.status_code == 200
+        assert by_node.json()["annotations"] == annotations
+
+        exported = client.get("/api/projects/project-yumachi/exports/html")
+        assert exported.status_code == 200
+        assert "renderAnnotatedCover" in exported.text
+        assert "美術重點" in exported.text
+        printable = main_module.printable_annotated_cover({
+            "cover_url": image_url, "cover_width": 1000, "cover_height": 2000,
+            "title": "民宿", "cover_annotations": annotations,
+        })
+        assert "annotated-cover" in printable and "annotation-image-plane" in printable
+        assert "width:28.1250%" in printable and "美術重點" in printable and "printArrow0" in printable
+
+        published = client.post("/api/projects/project-yumachi/publishes/figma")
+        assert published.status_code == 200
+        figma_payload = client.get("/api/figma/publish/latest").json()
+        figma_node = next(item for item in figma_payload["nodes"] if item["id"] == "node-sc002")
+        assert figma_node["cover_annotations"] == annotations
+
+        invalid = client.put(f"/api/assets/{asset_id}/annotations", json={"annotations": [{
+            "id": "bad", "type": "circle", "color": "#ef4444", "x": .2, "y": .2,
+        }]})
+        assert invalid.status_code == 400
+    finally:
+        client.put(f"/api/assets/{asset_id}/annotations", json={"annotations": original_document})
 
 
 def test_figma_publish_snapshot_round_trip(tmp_path, monkeypatch):

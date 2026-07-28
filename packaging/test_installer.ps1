@@ -1,5 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
-$installer = Join-Path $PSScriptRoot 'installer\ArcADVtools-Setup-0.1.3.exe'
+$installer = Join-Path $PSScriptRoot 'installer\ArcADVtools-Setup-0.1.4.exe'
 $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $testId = [guid]::NewGuid().ToString('N')
 $installRoot = Join-Path $tempRoot "ArcADVtools-install-qa-$testId"
@@ -48,7 +48,7 @@ try {
     $figmaReady = $figmaLatest.format -eq 'arcadv-figma-publish' -and
         $figmaLatest.revision -eq $figmaPublish.revision -and
         $figmaLatest.nodes.Count -eq $figmaPublish.node_count
-    $variableEffectsReady = $health.schema_revision -eq '0003_node_revisions' -and $graph.variable_effects.Count -ge 3
+    $variableEffectsReady = $health.schema_revision -eq '0004_asset_annotations' -and $graph.variable_effects.Count -ge 3
     $backupReady = $backupSettings.enabled -and $backupSnapshot.created -and $backupHistory.Count -ge 1
     if ($pageStatus -ne 200 -or -not $sampleExists -or -not $figmaReady -or -not $variableEffectsReady -or -not $backupReady) { throw '安裝版首頁、示範資料、旗標效果、備份中心或 Figma 發佈資料不完整。' }
     [PSCustomObject]@{
