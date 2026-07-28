@@ -152,3 +152,35 @@ test('project revision center filters across nodes and opens the requested compa
   await expect(page.getByRole('main', { name: '專案版本中心' })).toBeVisible()
   expect(pageErrors).toEqual([])
 })
+
+test('route focus combines a selected origin, direction, and character filter', async ({ page }) => {
+  const pageErrors = collectPageErrors(page)
+  const canvasNodes = page.locator('.react-flow__node')
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+  await expect(canvasNodes).toHaveCount(8)
+
+  await page.getByRole('button', { name: 'SC002 民宿', exact: true }).click()
+  await page.getByTitle('篩選路線圖').click()
+  await page.getByRole('button', { name: '以目前節點 SC002 為起點' }).click()
+
+  await expect(page.locator('.filter-popover footer')).toContainText('顯示 7 / 8 個節點')
+  await expect(canvasNodes.filter({ hasText: 'SC001' })).toHaveCount(0)
+  await expect(canvasNodes.filter({ hasText: 'ED01' })).toHaveCount(1)
+
+  await page.getByRole('combobox', { name: '路線顯示方向' }).selectOption('upstream')
+  await expect(page.locator('.filter-popover footer')).toContainText('顯示 2 / 8 個節點')
+  await expect(canvasNodes.filter({ hasText: 'SC001' })).toHaveCount(1)
+  await expect(canvasNodes.filter({ hasText: 'ED01' })).toHaveCount(0)
+
+  await page.getByRole('combobox', { name: '路線顯示方向' }).selectOption('downstream')
+  await page.getByRole('combobox', { name: '登場角色篩選' }).selectOption({ label: '房東' })
+  await expect(page.locator('.filter-popover footer')).toContainText('顯示 5 / 8 個節點')
+  await expect(canvasNodes.filter({ hasText: 'SC010' })).toHaveCount(0)
+  await expect(canvasNodes.filter({ hasText: 'ED01' })).toHaveCount(1)
+
+  await page.getByRole('button', { name: '重設' }).click()
+  await expect(canvasNodes).toHaveCount(8)
+  expect(pageErrors).toEqual([])
+})
