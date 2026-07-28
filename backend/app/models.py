@@ -159,6 +159,7 @@ class Asset(Base):
     height: Mapped[int] = mapped_column(Integer, default=0)
     hash: Mapped[str] = mapped_column(String, index=True)
     status: Mapped[str] = mapped_column(String, default="draft")
+    annotation_json: Mapped[str] = mapped_column(Text, default='{"version":1,"items":[],"updated_at":""}')
 
 
 class AssetUsage(Base):

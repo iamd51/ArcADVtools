@@ -636,6 +636,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .delete-unused-asset:hover { color: #a51f30; }
 .replace-asset { color: var(--blue); cursor: pointer; display: flex; align-items: center; gap: 4px; font-weight: 600; margin-top: 2px; }
 .replace-asset:hover { text-decoration: underline; }
+.annotate-asset { display: flex; align-items: center; gap: 4px; margin-top: 2px; color: #315b85; font-size: 9.5px; font-weight: 650; text-align: left; }
+.annotate-asset:hover { color: #176fe5; }
+.annotate-asset i { min-width: 15px; height: 15px; display: grid; place-items: center; padding: 0 4px; border-radius: 8px; background: #e8f2ff; color: #176fe5; font-size: 8px; font-style: normal; }
 
 .inspector { min-width: 0; background: #fff; border: 1px solid var(--border); border-radius: 8px; display: grid; grid-template-rows: 42px 1fr; overflow: hidden; }
 .inspector-scroll { min-height: 0; overflow: auto; }
@@ -668,6 +671,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .dropzone:hover { border-color: var(--blue); color: var(--blue); background: #f7fbff; }
 .asset-library-button { width: 100%; min-height: 31px; margin-top: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #d6dee8; border-radius: 5px; background: #fff; color: #315b85; font-size: 10.5px; font-weight: 700; }
 .asset-library-button:hover { border-color: #8cb3e4; background: #f5f9ff; color: #1559b5; }
+.asset-section-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.asset-section-actions .asset-library-button { width: auto; }
+.annotation-open-button { position: relative; min-height: 31px; margin-top: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #b9cee8; border-radius: 5px; background: #f5f9ff; color: #176fe5; font-size: 10.5px; font-weight: 700; }
+.annotation-open-button:hover { border-color: #7aa9df; background: #edf5ff; }
+.annotation-open-button i { min-width: 16px; height: 16px; display: grid; place-items: center; padding: 0 4px; border-radius: 8px; background: #176fe5; color: #fff; font-size: 8px; font-style: normal; }
 
 .asset-picker-backdrop { position: fixed; inset: 0; z-index: 260; display: grid; place-items: center; padding: 24px; background: rgba(15,23,42,.34); }
 .asset-picker { width: min(760px,calc(100vw - 36px)); height: min(620px,calc(100vh - 44px)); display: grid; grid-template-rows: 58px 48px minmax(0,1fr) 56px; overflow: hidden; border: 1px solid #ced8e4; border-radius: 10px; background: #fff; box-shadow: 0 28px 70px rgba(15,23,42,.25); }
@@ -699,6 +707,71 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .asset-picker > footer button { height: 33px; display: inline-flex; align-items: center; gap: 5px; padding: 0 11px; border: 1px solid #d1dae5; border-radius: 5px; background: #fff; font-size: 10.5px; }
 .asset-picker > footer button.primary { color: #fff; border-color: #1464cc; background: #176fe5; font-weight: 700; }
 .asset-picker > footer button:disabled { opacity: .48; cursor: default; }
+
+.annotation-backdrop { position: fixed; z-index: 270; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(15,23,42,.48); backdrop-filter: blur(3px); }
+.annotation-editor { width: min(1320px, calc(100vw - 32px)); height: min(840px, calc(100vh - 32px)); display: grid; grid-template-rows: 58px minmax(0,1fr); overflow: hidden; border: 1px solid #cfd8e3; border-radius: 10px; background: #fff; box-shadow: 0 24px 70px rgba(15,31,54,.24); }
+.annotation-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 14px; border-bottom: 1px solid #dce3eb; background: #fff; }
+.annotation-header > div { display: flex; align-items: center; gap: 10px; }
+.annotation-title-icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; background: #eaf3ff; color: #176fe5; }
+.annotation-header > div > span:not(.annotation-title-icon) { display: grid; gap: 3px; }
+.annotation-header strong { color: #202b3d; font-size: 13px; }
+.annotation-header small { color: #748094; font-size: 9.5px; }
+.annotation-header-actions > span { color: #728095; font-size: 9.5px; }
+.annotation-header-actions > span.dirty { color: #b7791f; }
+.annotation-header-actions > button:last-child { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 5px; color: #607086; }
+.annotation-header-actions > button:last-child:hover { background: #f1f4f8; color: #1f2a3d; }
+.annotation-body { min-width: 0; min-height: 0; display: grid; grid-template-columns: 184px minmax(0,1fr) 262px; background: #f6f8fb; }
+.annotation-tools, .annotation-layers { min-width: 0; min-height: 0; background: #fff; }
+.annotation-tools { display: flex; flex-direction: column; gap: 5px; padding: 13px 10px; border-right: 1px solid #dce3eb; }
+.annotation-tools > strong { padding: 0 4px 5px; color: #344154; font-size: 10px; }
+.annotation-tools > button { width: 100%; min-height: 45px; display: grid; grid-template-columns: 28px 1fr 16px; align-items: center; gap: 6px; padding: 5px 7px; border: 1px solid transparent; border-radius: 6px; color: #586579; text-align: left; }
+.annotation-tools > button > span { width: 27px; height: 27px; display: grid; place-items: center; border: 1px solid #e0e5ec; border-radius: 5px; background: #fafbfd; }
+.annotation-tools > button > div { display: grid; gap: 2px; }
+.annotation-tools > button b { color: #344154; font-size: 10px; }
+.annotation-tools > button small { color: #8792a2; font-size: 8.5px; }
+.annotation-tools > button:hover { background: #f7faff; }
+.annotation-tools > button.active { border-color: #b9d4f4; background: #eef6ff; color: #176fe5; }
+.annotation-tools > button.active > span { border-color: #9fc5ee; background: #fff; }
+.annotation-tools > p { margin: auto 3px 0; padding: 9px 3px 0; border-top: 1px solid #e5e9ef; color: #7a8798; font-size: 8.5px; line-height: 1.55; }
+.annotation-colors { display: grid; gap: 7px; margin-top: 7px; padding: 11px 4px; border-top: 1px solid #e5e9ef; }
+.annotation-colors > strong { color: #526075; font-size: 9px; }
+.annotation-colors > div, .property-colors { display: flex; gap: 7px; }
+.annotation-colors button, .property-colors button { width: 21px; height: 21px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #cfd7e2; }
+.annotation-colors button.active, .property-colors button.active { box-shadow: 0 0 0 2px #176fe5; }
+.annotation-canvas-shell { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0,1fr) 33px; place-items: center; overflow: hidden; padding: 18px 20px 0; background: #172132; }
+.annotation-image-frame { position: relative; max-width: 100%; max-height: 100%; overflow: hidden; border: 1px solid rgba(255,255,255,.22); border-radius: 5px; background: #0f1724; box-shadow: 0 12px 34px rgba(0,0,0,.3); touch-action: none; user-select: none; }
+.annotation-image-frame[data-tool="select"] { cursor: default; }
+.annotation-image-frame:not([data-tool="select"]) { cursor: crosshair; }
+.annotation-image-frame > img { width: 100%; height: 100%; display: block; object-fit: contain; pointer-events: none; }
+.annotation-overlay { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.annotation-overlay .selected { filter: drop-shadow(0 0 4px rgba(255,255,255,.95)); }
+.annotation-blur { position: absolute; z-index: 1; padding: 0; border: 2px dashed rgba(255,255,255,.85); border-radius: 3px; background: rgba(148,163,184,.22); backdrop-filter: blur(9px); }
+.annotation-blur.selected { outline: 2px solid #176fe5; outline-offset: 2px; }
+.annotation-canvas-shell > footer { width: calc(100% + 40px); height: 33px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; background: #111a28; color: #94a0b1; font-size: 8.5px; }
+.annotation-load-error, .annotation-loading { display: grid; place-items: center; gap: 9px; color: #afbac8; font-size: 10px; text-align: center; }
+.annotation-load-error strong { max-width: 310px; line-height: 1.55; }
+.annotation-load-error button { min-height: 29px; padding: 0 10px; border: 1px solid #68768a; border-radius: 5px; color: #dce4ef; }
+.annotation-layers { display: grid; grid-template-rows: 43px minmax(120px,1fr) auto; border-left: 1px solid #dce3eb; }
+.annotation-layers > header, .annotation-properties > header { display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid #e1e6ed; }
+.annotation-layers > header strong, .annotation-properties > header strong { color: #344154; font-size: 10px; }
+.annotation-layers > header span { min-width: 21px; height: 21px; display: grid; place-items: center; border-radius: 11px; background: #eaf3ff; color: #176fe5; font-size: 9px; font-weight: 700; }
+.annotation-layer-list { min-height: 0; overflow: auto; padding: 7px; }
+.annotation-layer-list > button { width: 100%; min-height: 42px; display: grid; grid-template-columns: 8px 1fr; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid transparent; border-radius: 5px; text-align: left; }
+.annotation-layer-list > button:hover { background: #f6f9fd; }
+.annotation-layer-list > button.active { border-color: #b9d4f4; background: #edf6ff; }
+.annotation-layer-list > button i { width: 7px; height: 28px; border-radius: 4px; }
+.annotation-layer-list > button span { min-width: 0; display: grid; gap: 3px; }
+.annotation-layer-list > button strong { overflow: hidden; color: #344154; font-size: 9.5px; text-overflow: ellipsis; white-space: nowrap; }
+.annotation-layer-list > button small { color: #8a95a5; font-size: 8.5px; }
+.annotation-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #9aa5b4; text-align: center; }
+.annotation-empty strong { color: #657286; font-size: 10px; }.annotation-empty span { font-size: 8.5px; }
+.annotation-properties { display: grid; gap: 9px; padding: 0 12px 12px; border-top: 1px solid #dce3eb; background: #fafbfd; }
+.annotation-properties > header { height: 40px; margin: 0 -12px; }
+.annotation-properties > header button { color: #c74b55; }
+.annotation-properties > label { display: grid; gap: 4px; color: #6b778a; font-size: 8.5px; }
+.annotation-properties input, .annotation-properties textarea { width: 100%; min-height: 30px; padding: 6px 7px; border: 1px solid #d6dee8; border-radius: 5px; background: #fff; color: #344154; font-size: 9.5px; outline: 0; resize: vertical; }
+.annotation-properties input:focus, .annotation-properties textarea:focus { border-color: #72a6e4; box-shadow: 0 0 0 2px rgba(23,111,229,.09); }
+.annotation-properties > small { color: #8a95a4; font-size: 8px; }
 .attachment-section .button { height: 31px; padding: 0 9px; font-size: 10px; margin-right: 10px; }
 .attachment-section > span { font-size: 10px; color: #929cab; }
 .attachment-list { display: grid; gap: 5px; margin-top: 9px; }
