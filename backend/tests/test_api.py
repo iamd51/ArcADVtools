@@ -112,6 +112,21 @@ def test_node_revision_checkpoint_compare_and_restore():
         assert checkpoint_data["script_count"] == 1
         assert checkpoint_data["effect_count"] == 1
 
+        project_revisions = client.get(
+            "/api/projects/project-yumachi/revisions",
+            params={"q": "REV001", "reason": "manual", "chapter_id": graph["chapters"][0]["id"]},
+        )
+        assert project_revisions.status_code == 200
+        revision_page = project_revisions.json()
+        assert revision_page["total"] == 1
+        assert revision_page["items"][0]["id"] == checkpoint_data["id"]
+        assert revision_page["items"][0]["node_readable_id"] == "REV001"
+        assert revision_page["items"][0]["node_title"] == "版本測試"
+        assert revision_page["items"][0]["chapter_title"] == graph["chapters"][0]["title"]
+        assert client.get("/api/projects/project-yumachi/revisions", params={"q": "找不到的版本"}).json()["total"] == 0
+        assert client.get("/api/projects/project-yumachi/revisions", params={"reason": "unknown"}).status_code == 400
+        assert client.get("/api/projects/missing/revisions").status_code == 404
+
         assert client.patch(f"/api/nodes/{node_id}", json={"title": "第二版標題"}).status_code == 200
         assert client.put(f"/api/nodes/{node_id}/document", json={**document, "tiptap_json": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "第二版正文"}]}]}, "plain_text": "第二版正文"}).status_code == 200
         detail = client.get(f"/api/nodes/{node_id}/revisions/{checkpoint_data['id']}")

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { createProjectBackup, fetchBackupSettings } from './api'
 import { BottomEditor } from './components/BottomEditor'
 import { Inspector } from './components/Inspector'
@@ -8,6 +8,8 @@ import { StoryCanvas } from './components/StoryCanvas'
 import { TopBar } from './components/TopBar'
 import { ValidationDrawer } from './components/ValidationDrawer'
 import { useStoryStore } from './store'
+
+const RevisionCenter = lazy(() => import('./components/RevisionCenter').then((module) => ({ default: module.RevisionCenter })))
 
 export default function App() {
   const load = useStoryStore((state) => state.load)
@@ -21,6 +23,7 @@ export default function App() {
   const duplicateSelected = useStoryStore((state) => state.duplicateSelected)
   const workspaceView = useStoryStore((state) => state.workspaceView)
   const closeNodePage = useStoryStore((state) => state.closeNodePage)
+  const closeRevisionCenter = useStoryStore((state) => state.closeRevisionCenter)
   const forceSave = useStoryStore((state) => state.forceSave)
 
   useEffect(() => { void load() }, [load])
@@ -65,6 +68,12 @@ export default function App() {
         closeNodePage()
         return
       }
+      if (event.key === 'Escape' && workspaceView === 'revisions') {
+        event.preventDefault()
+        closeRevisionCenter()
+        return
+      }
+      if (workspaceView === 'revisions') return
       const modifier = event.ctrlKey || event.metaKey
       if (modifier && event.key.toLowerCase() === 'c' && selectedNodeId) {
         event.preventDefault()
@@ -88,13 +97,13 @@ export default function App() {
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [closeNodePage, copiedNodeId, copySelected, deleteSelected, duplicateSelected, graph, pasteCopied, selectedEdgeId, selectedNodeId, workspaceView])
+  }, [closeNodePage, closeRevisionCenter, copiedNodeId, copySelected, deleteSelected, duplicateSelected, graph, pasteCopied, selectedEdgeId, selectedNodeId, workspaceView])
 
   return (
     <div className="app-shell">
       <TopBar />
-      <div className={'app-body ' + (workspaceView === 'node' ? 'node-page-mode' : '')}>
-        {workspaceView === 'node' ? <NodeWorkspace /> : <>
+      <div className={'app-body ' + (workspaceView !== 'canvas' ? 'node-page-mode' : '')}>
+        {workspaceView === 'node' ? <NodeWorkspace /> : workspaceView === 'revisions' ? <Suspense fallback={<div className="revision-center-loading">載入版本中心…</div>}><RevisionCenter /></Suspense> : <>
           <LeftSidebar />
           <main className="workspace">
             <StoryCanvas />
