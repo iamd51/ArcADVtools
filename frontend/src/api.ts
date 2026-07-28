@@ -1,5 +1,5 @@
 import { seedGraph, seedScripts } from './data/seed'
-import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, Location, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
+import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, ImageAnnotation, ImageAnnotationDocument, Location, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
 
 let activeProjectId = localStorage.getItem('story-planner-active-project') || 'project-yumachi'
 
@@ -265,6 +265,18 @@ export async function replaceAsset(id: string, file: File): Promise<{ url: strin
 
 export async function removeAsset(id: string): Promise<void> {
   await request(`/api/assets/${id}`, { method: 'DELETE' })
+}
+
+export async function fetchAssetAnnotations(assetId: string): Promise<ImageAnnotationDocument> {
+  return request<ImageAnnotationDocument>(`/api/assets/${assetId}/annotations`)
+}
+
+export async function fetchCoverAnnotations(nodeId: string): Promise<ImageAnnotationDocument> {
+  return request<ImageAnnotationDocument>(`/api/nodes/${nodeId}/cover-annotations`)
+}
+
+export async function saveAssetAnnotations(assetId: string, annotations: ImageAnnotation[]): Promise<ImageAnnotationDocument> {
+  return request<ImageAnnotationDocument>(`/api/assets/${assetId}/annotations`, { method: 'PUT', body: JSON.stringify({ annotations }) })
 }
 
 export async function restoreProject(file: File): Promise<{ project_name: string; restored_path: string }> {
