@@ -264,7 +264,7 @@ with SessionLocal() as initial_session:
         backfill_seed_assets(initial_session)
         initial_session.commit()
 
-app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.2")
+app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.3")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "https://www.figma.com", "https://figma.com", "null"],
@@ -2473,7 +2473,7 @@ def export_xlsx(project_id: str) -> FileResponse:
             assets.append([asset.id, asset.kind, asset.name, "、".join(item.entity_id for item in usages), asset.status, asset.relative_path])
         revisions = workbook.create_sheet("06_修改資訊")
         revisions.append(["專案", "版本", "匯出時間", "資料格式"])
-        revisions.append([data["project"]["name"], "0.1.2", datetime.now().isoformat(timespec="minutes"), "storyproject schema 3"])
+        revisions.append([data["project"]["name"], "0.1.3", datetime.now().isoformat(timespec="minutes"), "storyproject schema 3"])
         for sheet in workbook.worksheets:
             style_sheet(sheet)
         path = EXPORTS / f"{data['project']['name']}_開發資料.xlsx"

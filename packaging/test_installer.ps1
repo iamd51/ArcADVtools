@@ -1,5 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
-$installer = Join-Path $PSScriptRoot 'installer\ArcADVtools-Setup-0.1.2.exe'
+$installer = Join-Path $PSScriptRoot 'installer\ArcADVtools-Setup-0.1.3.exe'
 $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $testId = [guid]::NewGuid().ToString('N')
 $installRoot = Join-Path $tempRoot "ArcADVtools-install-qa-$testId"
