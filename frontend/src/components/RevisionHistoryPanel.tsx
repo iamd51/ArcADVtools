@@ -5,6 +5,7 @@ import type { NodeRevisionDetail, NodeRevisionReason, NodeRevisionSnapshot, Node
 
 type Props = {
   nodeId: string
+  initialRevisionId?: string
   onBeforeAction: () => Promise<void>
   onRestored: () => Promise<void>
 }
@@ -45,7 +46,7 @@ function isEqual(left: unknown, right: unknown) {
   return JSON.stringify(stableValue(left)) === JSON.stringify(stableValue(right))
 }
 
-export function RevisionHistoryPanel({ nodeId, onBeforeAction, onRestored }: Props) {
+export function RevisionHistoryPanel({ nodeId, initialRevisionId = '', onBeforeAction, onRestored }: Props) {
   const [revisions, setRevisions] = useState<NodeRevisionSummary[]>([])
   const [selectedId, setSelectedId] = useState('')
   const [detail, setDetail] = useState<NodeRevisionDetail | null>(null)
@@ -68,7 +69,7 @@ export function RevisionHistoryPanel({ nodeId, onBeforeAction, onRestored }: Pro
     }
   }
 
-  useEffect(() => { void refresh() }, [nodeId])
+  useEffect(() => { void refresh(initialRevisionId) }, [initialRevisionId, nodeId])
 
   useEffect(() => {
     if (!selectedId) return

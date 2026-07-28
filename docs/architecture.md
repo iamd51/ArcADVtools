@@ -28,6 +28,7 @@
 - 路線圖顯示密度保存在瀏覽器本機設定，篩選只影響視圖、不修改專案資料；被隱藏節點之間的連線也同步隱藏。
 - 節點複製由單一 transaction 建立新節點，並複製正文、ScriptBlock、VariableEffect 與 AssetUsage；附件不自動複製，避免兩個節點共享同一可刪除檔案。
 - 全專案搜尋由後端統一掃描結構化欄位、正文純文字快取、開發腳本與素材引用，前端只負責 debounce、分組呈現與定位。
+- 專案版本中心由後端將 `node_revisions` 與節點、章節關聯後分頁查詢；關鍵字、版本原因、章節與節點條件都在 SQL 層套用，前端只載入目前頁面並按需讀取選中版本的完整快照。
 - 所有項目使用穩定字串 ID，顯示名稱更動不影響關聯。
 - 後端一次只持有一個 active project context；切換時會釋放舊 SQLite engine、重建相對路徑並持久記錄上次開啟位置。外部 `.storyproject` 必須通過副檔名、manifest、SQLite 與 project ID 驗證後才會登錄。
 - 每次開啟專案先執行 Alembic migration。舊版但結構完整的資料庫會原地標記基準 revision；缺表的異常資料庫會停止開啟，不以自動建表掩蓋損壞。
@@ -44,4 +45,4 @@
 
 ## 下一階段
 
-靜態版獨立 build target 與 Windows 程式碼簽章。
+Google Sheets 同步、圖片標註、靜態版獨立 build target 與 Windows 程式碼簽章。

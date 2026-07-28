@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, BookOpen, Box, Check, ChevronDown, ChevronRight, Circle, FileImage, Filter, Folder, FolderOpen, GitFork, MapPin, Pencil, Plus, Settings, Trash2, Users, Variable as VariableIcon, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, Box, Check, ChevronDown, ChevronRight, Circle, FileClock, FileImage, Filter, Folder, FolderOpen, GitFork, MapPin, Pencil, Plus, Settings, Trash2, Users, Variable as VariableIcon, X } from 'lucide-react'
 import { STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
 import { useStoryStore } from '../store'
 import type { RailSection } from '../store'
 import type { Character, Location, Variable } from '../types'
 import { BackupSettingsPanel } from './BackupSettingsPanel'
 
-const railItems: Array<{ label: RailSection; icon: typeof GitFork }> = [
+const railItems: Array<{ label: RailSection | '版本'; icon: typeof GitFork }> = [
   { label: '結構', icon: GitFork },
+  { label: '版本', icon: FileClock },
   { label: '素材', icon: FileImage },
   { label: '角色', icon: Users },
   { label: '地點', icon: MapPin },
@@ -108,6 +109,7 @@ export function LeftSidebar() {
   const activeRail = useStoryStore((state) => state.activeRail)
   const focusedResourceId = useStoryStore((state) => state.focusedResourceId)
   const openResource = useStoryStore((state) => state.openResource)
+  const openRevisionCenter = useStoryStore((state) => state.openRevisionCenter)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ 'chapter-1': true })
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null)
   const [chapterTitle, setChapterTitle] = useState('')
@@ -181,7 +183,7 @@ export function LeftSidebar() {
 
   return (
     <aside className={`left-shell ${activeRail !== '結構' ? 'rail-panel-open' : ''}`}>
-      <nav className="icon-rail" aria-label="主要功能">{railItems.map(({ label, icon: Icon }) => <button key={label} className={activeRail === label ? 'active' : ''} onClick={() => openResource(label)}><Icon size={20} /><span>{label}</span></button>)}</nav>
+      <nav className="icon-rail" aria-label="主要功能">{railItems.map(({ label, icon: Icon }) => <button key={label} className={activeRail === label ? 'active' : ''} onClick={() => label === '版本' ? openRevisionCenter() : openResource(label)}><Icon size={20} /><span>{label}</span></button>)}</nav>
       <div className="structure-panel"><div className="panel-title"><strong>{activeRail === '結構' ? '專案結構' : activeRail}</strong><span><Filter size={15} />{!['素材', '設定'].includes(activeRail) && <button title={`新增${activeRail === '結構' ? '節點' : activeRail}`} onClick={addCurrent}><Plus size={16} /></button>}</span></div>{renderPanel()}</div>
     </aside>
   )

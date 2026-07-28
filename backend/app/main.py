@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from PIL import Image, ImageOps
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, event, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .migrations import SCHEMA_REVISION, migrate_database, update_manifest_schema
@@ -264,7 +264,7 @@ with SessionLocal() as initial_session:
         backfill_seed_assets(initial_session)
         initial_session.commit()
 
-app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.1")
+app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.2")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "https://www.figma.com", "https://figma.com", "null"],
@@ -325,6 +325,17 @@ def revision_payload(revision: NodeRevision) -> dict[str, Any]:
     result["script_count"] = len(snapshot["scripts"])
     result["effect_count"] = len(snapshot["variable_effects"])
     return result
+
+
+def project_revision_payload(revision: NodeRevision, node: StoryNode, chapter: Chapter) -> dict[str, Any]:
+    return {
+        **revision_payload(revision),
+        "node_readable_id": node.readable_id,
+        "node_title": node.title,
+        "node_type": node.node_type,
+        "chapter_id": chapter.id,
+        "chapter_title": chapter.title,
+    }
 
 
 def record_node_revision(
@@ -1115,6 +1126,63 @@ def put_script_blocks(node_id: str, payload: list[dict[str, Any]]) -> dict[str, 
             session.add(ScriptBlock(**values))
         record_node_revision(session, node_id, "開發腳本已更新")
     return {"count": len(payload)}
+
+
+@app.get("/api/projects/{project_id}/revisions")
+def get_project_revisions(
+    project_id: str,
+    q: str = "",
+    reason: str = "",
+    chapter_id: str = "",
+    node_id: str = "",
+    limit: int = 80,
+    offset: int = 0,
+) -> dict[str, Any]:
+    allowed_reasons = {"automatic", "manual", "pre_restore", "restore"}
+    if reason and reason not in allowed_reasons:
+        raise HTTPException(400, "Invalid revision reason")
+    capped_limit = max(1, min(limit, 200))
+    safe_offset = max(0, offset)
+    with SessionLocal() as session:
+        require_project(session, project_id)
+        conditions = [Chapter.project_id == project_id]
+        if reason:
+            conditions.append(NodeRevision.reason == reason)
+        if chapter_id:
+            conditions.append(Chapter.id == chapter_id)
+        if node_id:
+            conditions.append(StoryNode.id == node_id)
+        query = q.strip()
+        if query:
+            pattern = f"%{query}%"
+            conditions.append(or_(
+                StoryNode.readable_id.ilike(pattern),
+                StoryNode.title.ilike(pattern),
+                NodeRevision.summary.ilike(pattern),
+            ))
+
+        joins = (
+            select(NodeRevision, StoryNode, Chapter)
+            .join(StoryNode, NodeRevision.node_id == StoryNode.id)
+            .join(Chapter, StoryNode.chapter_id == Chapter.id)
+            .where(*conditions)
+        )
+        total = session.scalar(
+            select(func.count(NodeRevision.id))
+            .join(StoryNode, NodeRevision.node_id == StoryNode.id)
+            .join(Chapter, StoryNode.chapter_id == Chapter.id)
+            .where(*conditions)
+        ) or 0
+        rows = session.execute(
+            joins.order_by(NodeRevision.created_at.desc(), NodeRevision.sequence.desc())
+            .offset(safe_offset).limit(capped_limit)
+        ).all()
+        return {
+            "items": [project_revision_payload(revision, node, chapter) for revision, node, chapter in rows],
+            "total": total,
+            "limit": capped_limit,
+            "offset": safe_offset,
+        }
 
 
 @app.get("/api/nodes/{node_id}/revisions")
@@ -2405,7 +2473,7 @@ def export_xlsx(project_id: str) -> FileResponse:
             assets.append([asset.id, asset.kind, asset.name, "、".join(item.entity_id for item in usages), asset.status, asset.relative_path])
         revisions = workbook.create_sheet("06_修改資訊")
         revisions.append(["專案", "版本", "匯出時間", "資料格式"])
-        revisions.append([data["project"]["name"], "0.1.1", datetime.now().isoformat(timespec="minutes"), "storyproject schema 3"])
+        revisions.append([data["project"]["name"], "0.1.2", datetime.now().isoformat(timespec="minutes"), "storyproject schema 3"])
         for sheet in workbook.worksheets:
             style_sheet(sheet)
         path = EXPORTS / f"{data['project']['name']}_開發資料.xlsx"

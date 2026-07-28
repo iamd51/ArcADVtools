@@ -4,7 +4,7 @@
 2. 程式啟動時讀取 `.storyplanner-active.json` 開啟上次使用的 `.storyproject`；若記錄失效則安全退回「幽町奇譚」示範專案。
 3. 正文使用 Tiptap JSON；開發腳本仍為可查詢的結構化 `ScriptBlock`，不承諾雙向無損轉換。
 4. PDF 使用 Playwright 驅動 Windows 既有的 Edge 或 Chrome，並在系統瀏覽器不可用時才嘗試 Playwright 自帶 Chromium；兼顧規格要求與安裝包體積。
-5. Google Sheets、多人協作、revision 與桌面封裝依規格留到後續，不在核心閉環中製作假功能。
+5. Google Sheets、多人協作與圖片標註依規格留到後續，不在核心閉環中製作假功能。
 6. 三張示範場景圖由影像生成工具建立並放入專案；正式使用時可從素材區替換。
 7. `.storyzip` 還原一律輸出到 `restored-projects/` 新位置，不在執行中的 API 內直接覆蓋目前 SQLite。這避免資料庫連線尚未釋放時造成損毀；後續由專案選擇器開啟還原版本。
 8. 離線 HTML 將一般附件轉成 data URL，確保單檔交付可下載；大型附件會增加 HTML 體積，未來的多檔輸出 profile 可改用相對檔案。
@@ -16,3 +16,4 @@
 14. 外部專案採「原地開啟」而非匯入複製；`.storyplanner-projects.json` 只保存 ID 與路徑。搬移後重新選擇資料夾會更新同一 ID 的失效登錄，若舊位置仍存在則拒絕同 ID 的第二份副本，避免 active context 指向不確定資料。
 15. 安裝版以 PyInstaller onedir 封裝 Python/FastAPI 與 production 前端，再由 Inno Setup 安裝到使用者層級目錄，不要求管理員權限。程式資料與安裝檔分離存於 `%LOCALAPPDATA%\ArcADVtools`，更新或解除安裝不主動刪除專案。
 16. 安裝版使用固定 localhost 連接埠 47653；重複啟動時若健康端點已存在只重新開啟瀏覽器。背景服務由系統匣明確結束，避免關閉網頁時誤以為尚未保存的本機服務也被強制中止。
+17. 專案版本中心沿用節點快照，不建立第二套版本資料。跨節點列表只回傳摘要與計數，完整快照在選取後才讀取；開啟比較時回到既有節點版本頁，確保比較與還原規則只有一個實作來源。

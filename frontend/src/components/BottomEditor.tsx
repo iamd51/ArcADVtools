@@ -21,6 +21,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const saveStatus = useStoryStore((state) => state.saveStatus)
   const reloadGraph = useStoryStore((state) => state.load)
   const forceSave = useStoryStore((state) => state.forceSave)
+  const revisionTargetId = useStoryStore((state) => state.revisionTargetId)
   const [activeTab, setActiveTab] = useState<Tab>('body')
   const [scripts, setScripts] = useState<ScriptBlock[]>([])
   const [wordCount, setWordCount] = useState(0)
@@ -40,6 +41,10 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const selectedNodeIdRef = useRef(selectedNodeId)
   selectedNodeIdRef.current = selectedNodeId
   const node = graph?.nodes.find((item) => item.id === selectedNodeId)
+
+  useEffect(() => {
+    if (revisionTargetId && selectedNodeId) setActiveTab('history')
+  }, [revisionTargetId, selectedNodeId])
 
   const flushDocument = async () => {
     if (documentTimer.current) clearTimeout(documentTimer.current)
@@ -80,6 +85,16 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     },
   })
 
+  const flushCurrentDocument = async () => {
+    const activeNodeId = selectedNodeIdRef.current
+    if (!editor || !activeNodeId) return flushDocument()
+    if (documentTimer.current) clearTimeout(documentTimer.current)
+    documentTimer.current = undefined
+    documentSnapshot.current = null
+    const text = editor.getText()
+    await saveDocument(activeNodeId, editor.getJSON() as Record<string, unknown>, text)
+  }
+
   useEffect(() => {
     if (!selectedNodeId || !editor) return
     void flushDocument()
@@ -104,11 +119,11 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   useEffect(() => {
     const flushForSave = (event: Event) => {
       const detail = (event as CustomEvent<{ promises: Promise<void>[] }>).detail
-      detail?.promises.push(flushDocument(), flushScripts())
+      detail?.promises.push(flushCurrentDocument(), flushScripts())
     }
     window.addEventListener('arcnote:flush-editors', flushForSave)
     return () => window.removeEventListener('arcnote:flush-editors', flushForSave)
-  }, [])
+  }, [editor])
 
   useEffect(() => {
     if (activeTab !== 'assets') return
@@ -288,7 +303,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
         </div>
       )}
       {activeTab === 'flow' && <VariableEffectsEditor nodeId={node.id} />}
-      {activeTab === 'history' && <Suspense fallback={<div className="revision-detail-empty">載入版本工具…</div>}><RevisionHistoryPanel nodeId={node.id} onBeforeAction={forceSave} onRestored={async () => { await reloadGraph(); setContentRefreshKey((value) => value + 1) }} /></Suspense>}
+      {activeTab === 'history' && <Suspense fallback={<div className="revision-detail-empty">載入版本工具…</div>}><RevisionHistoryPanel nodeId={node.id} initialRevisionId={revisionTargetId ?? ''} onBeforeAction={forceSave} onRestored={async () => { await reloadGraph(); setContentRefreshKey((value) => value + 1) }} /></Suspense>}
       {activeTab === 'assets' && <div className="asset-library-grid">
         {(assets.length ? assets : coverAssets.map((item) => ({ id: item.id, name: item.title, url: String(item.cover_url), thumbnail_url: String(item.cover_url), kind: 'scene', width: 0, height: 0, status: item.status, usages: [{ entity_id: item.id, usage_role: 'cover', label: `${item.readable_id} ${item.title}` }] }))).map((asset) => (
           <figure key={asset.id}>

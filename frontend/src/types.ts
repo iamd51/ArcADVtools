@@ -142,6 +142,21 @@ export interface NodeRevisionDetail extends NodeRevisionSummary {
   current_snapshot: NodeRevisionSnapshot
 }
 
+export interface ProjectRevisionSummary extends NodeRevisionSummary {
+  node_readable_id: string
+  node_title: string
+  node_type: StoryNodeType
+  chapter_id: string
+  chapter_title: string
+}
+
+export interface ProjectRevisionPage {
+  items: ProjectRevisionSummary[]
+  total: number
+  limit: number
+  offset: number
+}
+
 export interface NodeAttachment {
   id: string
   node_id: string

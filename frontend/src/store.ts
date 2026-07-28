@@ -5,7 +5,7 @@ import type { Chapter, Character, Location, ProjectGraph, StoryEdgeData, StoryNo
 
 type SaveStatus = 'saved' | 'saving' | 'error'
 export type RailSection = '結構' | '素材' | '角色' | '地點' | '變數' | '設定'
-export type WorkspaceView = 'canvas' | 'node'
+export type WorkspaceView = 'canvas' | 'node' | 'revisions'
 export type CanvasViewport = { x: number; y: number; zoom: number }
 
 interface StoryState {
@@ -13,6 +13,8 @@ interface StoryState {
   selectedNodeId: string | null
   selectedEdgeId: string | null
   workspaceView: WorkspaceView
+  nodePageReturnView: 'canvas' | 'revisions'
+  revisionTargetId: string | null
   canvasViewport: CanvasViewport | null
   copiedNodeId: string | null
   saveStatus: SaveStatus
@@ -24,8 +26,10 @@ interface StoryState {
   load: () => Promise<void>
   selectNode: (id: string | null) => void
   selectEdge: (id: string | null) => void
-  openNodePage: (id?: string) => void
+  openNodePage: (id?: string, revisionId?: string) => void
   closeNodePage: () => void
+  openRevisionCenter: () => void
+  closeRevisionCenter: () => void
   setCanvasViewport: (viewport: CanvasViewport) => void
   setSearch: (value: string) => void
   openResource: (section: RailSection, id?: string | null) => void
@@ -80,6 +84,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   selectedNodeId: null,
   selectedEdgeId: null,
   workspaceView: 'canvas',
+  nodePageReturnView: 'canvas',
+  revisionTargetId: null,
   canvasViewport: null,
   copiedNodeId: null,
   saveStatus: 'saved',
@@ -98,16 +104,19 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     graph.characters ??= []
     graph.locations ??= []
     graph.variable_effects ??= []
-    set({ graph, selectedNodeId: graph.nodes[1]?.id ?? graph.nodes[0]?.id ?? null, selectedEdgeId: null, workspaceView: 'canvas', canvasViewport: null })
+    set({ graph, selectedNodeId: graph.nodes[1]?.id ?? graph.nodes[0]?.id ?? null, selectedEdgeId: null, workspaceView: 'canvas', nodePageReturnView: 'canvas', revisionTargetId: null, canvasViewport: null })
   },
   selectNode: (selectedNodeId) => set({ selectedNodeId, selectedEdgeId: null }),
   selectEdge: (selectedEdgeId) => set({ selectedEdgeId }),
-  openNodePage: (id) => {
+  openNodePage: (id, revisionId) => {
     const selectedNodeId = id ?? get().selectedNodeId
     if (!selectedNodeId || !get().graph?.nodes.some((node) => node.id === selectedNodeId)) return
-    set({ selectedNodeId, selectedEdgeId: null, workspaceView: 'node' })
+    const nodePageReturnView = get().workspaceView === 'revisions' ? 'revisions' : get().nodePageReturnView
+    set({ selectedNodeId, selectedEdgeId: null, workspaceView: 'node', nodePageReturnView, revisionTargetId: revisionId ?? null })
   },
-  closeNodePage: () => set({ workspaceView: 'canvas' }),
+  closeNodePage: () => set((state) => ({ workspaceView: state.nodePageReturnView, revisionTargetId: null })),
+  openRevisionCenter: () => set({ workspaceView: 'revisions', revisionTargetId: null }),
+  closeRevisionCenter: () => set({ workspaceView: 'canvas', nodePageReturnView: 'canvas', revisionTargetId: null }),
   setCanvasViewport: (canvasViewport) => set({ canvasViewport }),
   setSearch: (search) => set({ search }),
   openResource: (activeRail, focusedResourceId = null) => set({ activeRail, focusedResourceId }),
