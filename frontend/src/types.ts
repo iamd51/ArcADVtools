@@ -241,6 +241,36 @@ export interface FigmaPublishResult {
   figma_url: string
 }
 
+export interface GoogleSheetPreview {
+  title: string
+  row_count: number
+  column_count: number
+  hidden: boolean
+}
+
+export interface GoogleSheetsStatus {
+  configured: boolean
+  connected: boolean
+  account_email: string
+  secure_storage: boolean
+  connection_error: string
+  spreadsheet: GoogleSheetsPublishResult | null
+  tables: GoogleSheetPreview[]
+  manual_sheet: string
+}
+
+export interface GoogleSheetsPublishResult {
+  project_name: string
+  spreadsheet_id: string
+  spreadsheet_url: string
+  spreadsheet_title: string
+  created: boolean
+  published_at: string
+  revision: string
+  sheet_count: number
+  row_count: number
+}
+
 export interface BackupSettings {
   enabled: boolean
   interval_minutes: number

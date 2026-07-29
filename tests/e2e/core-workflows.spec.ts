@@ -239,3 +239,56 @@ test('image annotations create all tools, persist, and appear in offline export'
   expect(await exported.text()).toContain('美術：加強門口冷光')
   expect(pageErrors).toEqual([])
 })
+
+test('Google Sheets publishing updates a selected spreadsheet and protects manual notes', async ({ page }) => {
+  const pageErrors = collectPageErrors(page)
+  const spreadsheetId = '1ArcNoteE2ESpreadsheetId9876543210'
+  let publishPayload: { mode?: string; spreadsheet_id?: string } | null = null
+  const tables = [
+    ['01_劇情大綱', 8, false], ['02_完整腳本', 6, false], ['03_選項與分支', 9, false],
+    ['04_變數與旗標', 2, false], ['05_素材需求', 3, false], ['06_修改資訊', 1, false],
+    ['07_ArcNote資料', 30, true],
+  ].map(([title, row_count, hidden]) => ({ title, row_count, column_count: 8, hidden }))
+
+  await page.route('**/api/projects/project-yumachi/publishes/google-sheets/status', async (route) => {
+    await route.fulfill({ json: {
+      configured: true,
+      connected: true,
+      account_email: 'writer@example.com',
+      secure_storage: true,
+      spreadsheet: {
+        project_name: '幽町奇譚', spreadsheet_id: spreadsheetId,
+        spreadsheet_url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+        spreadsheet_title: '幽町奇譚｜ArcNote 開發資料', created: true,
+        published_at: '2026-07-29T10:00:00+08:00', revision: 'old', sheet_count: 7, row_count: 59,
+      },
+      tables,
+      manual_sheet: '99_人工備註',
+    } })
+  })
+  await page.route('**/api/projects/project-yumachi/publishes/google-sheets', async (route) => {
+    publishPayload = route.request().postDataJSON()
+    await route.fulfill({ json: {
+      project_name: '幽町奇譚', spreadsheet_id: spreadsheetId,
+      spreadsheet_url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+      spreadsheet_title: '幽町奇譚｜ArcNote 開發資料', created: false,
+      published_at: '2026-07-29T10:15:00+08:00', revision: 'new', sheet_count: 7, row_count: 59,
+    } })
+  })
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Google Sheets', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Google Sheets', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '發佈到 Google Sheets' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('已連結 writer@example.com')
+  await expect(dialog).toContainText('99_人工備註 永遠保留')
+  await expect(dialog.locator('.sheets-table-grid > div')).toHaveCount(7)
+  await expect(page.getByLabel('Google Sheets 網址或 spreadsheet_id')).toHaveValue(new RegExp(spreadsheetId))
+
+  await page.getByRole('button', { name: '更新試算表', exact: true }).click()
+  await expect(dialog.getByText('試算表已更新', { exact: true })).toBeVisible()
+  await expect(dialog.getByRole('link', { name: '開啟 Google Sheets' })).toHaveAttribute('href', new RegExp(spreadsheetId))
+  expect(publishPayload).toEqual({ mode: 'update_existing', spreadsheet_id: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit` })
+  expect(pageErrors).toEqual([])
+})

@@ -16,14 +16,14 @@ Local-first 的遊戲劇情路線圖、正文與開發腳本編輯器。它把�
 - 流程與變數：進入／完成節點時設定、增加、減少或切換旗標，並在流程檢查與匯出中保留
 - 版本管理：自動與手動快照、跨節點搜尋／篩選、欄位／正文／腳本差異比較，以及還原前保護版本
 - 專案管理：多個 `.storyproject`、章節、角色、地點、變數、素材庫、自訂模板與 `.storyzip` 備份
-- 分享與交付：含互動式路線圖的離線 HTML、XLSX、PDF，以及透過 Figma 接收器建立可編輯的路線圖圖層
+- 分享與交付：含互動式路線圖的離線 HTML、XLSX、PDF、Google Sheets 單向發佈，以及透過 Figma 接收器建立可編輯的路線圖圖層
 - 流程檢查：孤立節點、死路、失效跳轉、不可達結局、循環、未定義變數與未知節點類型
 
 ## 啟動
 
 Windows 可直接雙擊 [啟動敘事工坊.bat](啟動敘事工坊.bat)。需要關閉背景服務時，雙擊 [停止敘事工坊.bat](停止敘事工坊.bat)。第一次啟動會自動補齊必要套件。
 
-正式安裝測試版位於 `packaging/installer/ArcADVtools-Setup-0.1.4.exe`。安裝後不需要另外安裝 Python 或 Node；啟動時會開啟本機網頁，背景服務可從 Windows 系統匣的「敘事工坊」圖示重新開啟或結束。安裝版資料保存在 `%LOCALAPPDATA%\ArcADVtools`，解除安裝不會刪除使用者專案。
+正式安裝測試版位於 `packaging/installer/ArcADVtools-Setup-0.1.5.exe`。安裝後不需要另外安裝 Python 或 Node；啟動時會開啟本機網頁，背景服務可從 Windows 系統匣的「敘事工坊」圖示重新開啟或結束。安裝版資料保存在 `%LOCALAPPDATA%\ArcADVtools`，解除安裝不會刪除使用者專案。
 
 開發模式也可使用：
 
@@ -62,6 +62,7 @@ npm run dev
 - 可攜式 Windows 執行檔、系統匣控制、每位使用者獨立資料目錄，以及 Inno Setup 安裝／解除安裝流程
 - production 前端依 React、路線圖、正文編輯器、圖示與共用套件拆分快取；素材選擇器只在第一次開啟時下載
 - 一鍵建立本機 Figma 發佈快照；搭配內附的「敘事工坊接收器」，可把封面、節點卡片與路線連線更新成 Figma Design／FigJam 可編輯圖層
+- 一鍵建立或更新 Google 試算表；七張 ArcNote 管理資料表使用 RAW 單向寫入，隱藏 UUID 對照表保留穩定關聯，`99_人工備註` 與其他自建工作表不會被覆寫
 - 空白、視覺小說、手遊活動劇情與恐怖探索四種內建模板
 - 可將目前專案另存為自訂故事骨架，之後建立專案時套用或刪除；套用會產生全新 ID，且不帶入正文、腳本、角色地點、圖片、素材與附件
 - 自訂模板帶有格式版本；舊版自動升級，較新且不相容的模板會明確停用但仍可刪除
@@ -99,6 +100,12 @@ Figma 的 REST API 不提供任意畫布圖層寫入，因此敘事工坊採用�
 
 之後在敘事工坊按頂部的「Figma」即可儲存並準備最新快照，再到 Figma 執行「敘事工坊接收器」。同一專案會更新既有路線圖，不會重複堆疊。資料只在本機 `127.0.0.1` 傳輸，不需要 Figma token。
 
+## 發佈到 Google Sheets
+
+第一次使用需在 Google Cloud 建立「電腦版應用程式」OAuth 用戶端：啟用 Google Sheets API、設定 OAuth 同意畫面、把實際使用帳戶加入測試使用者，再下載 JSON。從敘事工坊頂部按「Google Sheets」，匯入該 JSON 並完成 Google 授權；詳細設定與安全邊界見 [docs/google-sheets.md](docs/google-sheets.md)。
+
+發佈時可以建立新試算表，或貼上既有 Google Sheets 網址更新。ArcNote 只管理 `01_劇情大綱` 至 `07_ArcNote資料` 的固定欄位，並使用 RAW 值避免文字被當成公式；`99_人工備註`、其他工作表，以及 ArcNote 欄位以外的內容都會保留。本機 `.storyproject` 永遠是主資料，不支援從 Sheets 反向同步。
+
 ## 驗證
 
 ```powershell
@@ -107,15 +114,15 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-目前包含 29 項 API 測試，涵蓋資料讀取、九種節點類型、節點與連線 CRUD、節點旗標效果與型別驗證、節點完整複製、版本快照比較與還原、全專案搜尋、流程檢查、正文、附件、素材引用、非破壞式圖片標註、HTML/XLSX/PDF、Figma 發佈快照、`.storyzip` 備份還原、自動備份中心、跨版本資料庫 migration、內建與自訂模板，以及自訂位置建立、跨資料夾搬移後重新開啟與錯誤專案拒絕。
+目前包含 31 項 API 測試，涵蓋資料讀取、九種節點類型、節點與連線 CRUD、節點旗標效果與型別驗證、節點完整複製、版本快照比較與還原、全專案搜尋、流程檢查、正文、附件、素材引用、非破壞式圖片標註、HTML/XLSX/PDF、Figma 發佈快照、Google OAuth 設定與安全單向試算表更新、`.storyzip` 備份還原、自動備份中心、跨版本資料庫 migration、內建與自訂模板，以及自訂位置建立、跨資料夾搬移後重新開啟與錯誤專案拒絕。
 
-另有 6 項 Playwright 瀏覽器測試，會在隔離的臨時專案中驗證完整節點頁快速切換仍會儲存正文、返回時保留畫布位置、900px 視窗下建立備份與更新設定、建立節點版本並比較／還原、從專案版本中心跨節點篩選後開啟指定版本、組合路線起點／方向／角色篩選，以及建立五種圖片標註後儲存、重開與離線匯出。GitHub Actions 會在每次推送與 Pull Request 執行 API、production build、瀏覽器測試，通過後再於 Windows runner 建置並實際安裝／解除安裝測試安裝包。失敗時會保留 Playwright trace 與截圖；通過的安裝包可直接從該次 Actions 執行下載。
+另有 7 項 Playwright 瀏覽器測試，會在隔離的臨時專案中驗證完整節點頁快速切換仍會儲存正文、返回時保留畫布位置、900px 視窗下建立備份與更新設定、建立節點版本並比較／還原、從專案版本中心跨節點篩選後開啟指定版本、組合路線起點／方向／角色篩選、建立五種圖片標註後儲存／重開／匯出，以及 Google Sheets 目的地選擇、資料表預覽與人工備註保護提示。GitHub Actions 會在每次推送與 Pull Request 執行 API、production build、瀏覽器測試，通過後再於 Windows runner 建置並實際安裝／解除安裝測試安裝包。失敗時會保留 Playwright trace 與截圖；通過的安裝包可直接從該次 Actions 執行下載。
 
 建立 `v*` 標籤並推送後，`Windows Release` workflow 會重新建置及驗證安裝包，然後建立附帶版本說明的 GitHub Release：
 
 ```powershell
-git tag v0.1.4
-git push origin v0.1.4
+git tag v0.1.5
+git push origin v0.1.5
 ```
 
 ## 專案資料與安全性
@@ -124,4 +131,4 @@ git push origin v0.1.4
 
 ## 開發狀態與下一步
 
-目前已完成第一版核心閉環、Windows 安裝包、Figma 發佈快照、九種節點類型、進階路線聚焦、單節點與跨節點版本工具，以及非破壞式圖片標註。下一個主要交付項目是 Google Sheets 單向發佈；靜態版獨立 build target 與 Windows 程式碼簽章仍列在發佈工程階段。
+目前已完成第一版核心閉環、Windows 安裝包、Figma 與 Google Sheets 單向發佈、九種節點類型、進階路線聚焦、單節點與跨節點版本工具，以及非破壞式圖片標註。下一步是強化素材／角色／地點資料區、靜態版獨立 build target，以及 Windows 程式碼簽章。
