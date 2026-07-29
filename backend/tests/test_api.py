@@ -291,6 +291,8 @@ def test_export_html_xlsx_and_pdf():
     variable_sheet = workbook["04_變數與旗標"]
     assert [cell.value for cell in next(variable_sheet.iter_rows())] == ["名稱", "型別", "初始值", "設定位置", "使用位置", "說明"]
     assert any("SC010" in str(row[3].value) for row in variable_sheet.iter_rows(min_row=2))
+    assert workbook["07_ArcNote資料"].sheet_state == "hidden"
+    assert [cell.value for cell in next(workbook["07_ArcNote資料"].iter_rows())] == ["實體", "可讀編號／名稱", "UUID"]
     workbook.close()
     pdf = client.get("/api/projects/project-yumachi/exports/pdf")
     assert pdf.status_code == 200
@@ -741,3 +743,86 @@ def test_legacy_template_upgrade_and_future_version_guard():
         if created_path and created_path.is_dir():
             assert PROJECTS_ROOT.resolve() in created_path.parents
             shutil.rmtree(created_path)
+
+
+def test_google_oauth_client_validation_and_local_storage(tmp_path, monkeypatch):
+    client_path = tmp_path / "google-client.json"
+    token_path = tmp_path / "google-token.json"
+    monkeypatch.setattr(main_module, "GOOGLE_OAUTH_CLIENT_FILE", client_path)
+    monkeypatch.setattr(main_module, "GOOGLE_OAUTH_TOKEN_FILE", token_path)
+
+    invalid = client.post(
+        "/api/google-sheets/oauth-client",
+        files={"file": ("web-client.json", json.dumps({"web": {"client_id": "wrong"}}), "application/json")},
+    )
+    assert invalid.status_code == 400
+    valid_payload = {
+        "installed": {
+            "client_id": "123456789012-arcnotetest.apps.googleusercontent.com",
+            "client_secret": "test-secret",
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+        }
+    }
+    valid = client.post(
+        "/api/google-sheets/oauth-client",
+        files={"file": ("desktop-client.json", json.dumps(valid_payload), "application/json")},
+    )
+    assert valid.status_code == 200
+    stored = json.loads(client_path.read_text(encoding="utf-8"))
+    assert stored["client_id"] == valid_payload["installed"]["client_id"]
+    assert "installed" not in stored
+
+
+def test_google_sheets_create_and_update_preserve_manual_sheet(tmp_path, monkeypatch):
+    spreadsheet_id = "1ArcNoteAutomatedSpreadsheetId987654321"
+    state_path = tmp_path / "publish" / "google-sheets.json"
+    calls: list[tuple[str, str, dict | None]] = []
+    titles = [
+        "01_劇情大綱", "02_完整腳本", "03_選項與分支", "04_變數與旗標",
+        "05_素材需求", "06_修改資訊", "07_ArcNote資料", "99_人工備註",
+    ]
+
+    def fake_sheets_request(method, path, access_token, *, payload=None, params=None):
+        assert access_token == "access-token"
+        calls.append((method, path, payload))
+        if method == "POST" and path == "/spreadsheets":
+            return {"spreadsheetId": spreadsheet_id}
+        if method == "GET":
+            return {
+                "spreadsheetId": spreadsheet_id,
+                "spreadsheetUrl": f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit",
+                "properties": {"title": "幽町奇譚｜ArcNote 開發資料"},
+                "sheets": [{"properties": {"title": title, "sheetId": index + 10}} for index, title in enumerate(titles)],
+            }
+        return {}
+
+    monkeypatch.setattr(main_module, "load_oauth_client", lambda _: {"client_id": "client", "client_secret": "secret"})
+    monkeypatch.setattr(main_module, "load_google_token", lambda _: ({"email": "writer@example.com"}, "refresh-token"))
+    monkeypatch.setattr(main_module, "refresh_access_token", lambda _client, _token: "access-token")
+    monkeypatch.setattr(main_module, "sheets_api_request", fake_sheets_request)
+    monkeypatch.setattr(main_module, "google_publish_state_file", lambda _project_id: state_path)
+
+    created = client.post("/api/projects/project-yumachi/publishes/google-sheets", json={"mode": "create_new"})
+    assert created.status_code == 200, created.text
+    assert created.json()["created"] is True
+    assert created.json()["sheet_count"] == 7
+    clear_payload = next(payload for method, path, payload in calls if path.endswith("values:batchClear"))
+    assert len(clear_payload["ranges"]) == 7
+    assert all("99_人工備註" not in item for item in clear_payload["ranges"])
+    values_payload = next(payload for method, path, payload in calls if path.endswith("values:batchUpdate"))
+    assert values_payload["valueInputOption"] == "RAW"
+    assert len(values_payload["data"]) == 8
+    assert any("99_人工備註" in item["range"] for item in values_payload["data"])
+    assert json.loads(state_path.read_text(encoding="utf-8"))["spreadsheet_id"] == spreadsheet_id
+
+    calls.clear()
+    updated = client.post(
+        "/api/projects/project-yumachi/publishes/google-sheets",
+        json={"mode": "update_existing", "spreadsheet_id": f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit#gid=0"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["created"] is False
+    update_values = next(payload for method, path, payload in calls if path.endswith("values:batchUpdate"))
+    assert len(update_values["data"]) == 7
+    assert all("99_人工備註" not in item["range"] for item in update_values["data"])

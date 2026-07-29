@@ -1,5 +1,5 @@
 import { seedGraph, seedScripts } from './data/seed'
-import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, ImageAnnotation, ImageAnnotationDocument, Location, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
+import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, GoogleSheetsPublishResult, GoogleSheetsStatus, ImageAnnotation, ImageAnnotationDocument, Location, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
 
 let activeProjectId = localStorage.getItem('story-planner-active-project') || 'project-yumachi'
 
@@ -351,4 +351,38 @@ export async function openProject(id: string): Promise<void> {
 
 export async function publishToFigma(projectId: string): Promise<FigmaPublishResult> {
   return request<FigmaPublishResult>(`/api/projects/${projectId}/publishes/figma`, { method: 'POST' })
+}
+
+export async function fetchGoogleSheetsStatus(projectId: string): Promise<GoogleSheetsStatus> {
+  return request<GoogleSheetsStatus>(`/api/projects/${projectId}/publishes/google-sheets/status`)
+}
+
+export async function uploadGoogleOAuthClient(file: File): Promise<void> {
+  const data = new FormData()
+  data.append('file', file)
+  const response = await fetch('/api/google-sheets/oauth-client', { method: 'POST', body: data })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { detail?: string }
+    throw new Error(body.detail || '無法匯入 Google OAuth 設定。')
+  }
+}
+
+export async function startGoogleOAuth(): Promise<string> {
+  const result = await request<{ authorization_url: string }>('/api/google-sheets/oauth/start', { method: 'POST' })
+  return result.authorization_url
+}
+
+export async function disconnectGoogleSheets(): Promise<void> {
+  await request('/api/google-sheets/connection', { method: 'DELETE' })
+}
+
+export async function publishToGoogleSheets(
+  projectId: string,
+  mode: 'create_new' | 'update_existing',
+  spreadsheetId = '',
+): Promise<GoogleSheetsPublishResult> {
+  return request<GoogleSheetsPublishResult>(`/api/projects/${projectId}/publishes/google-sheets`, {
+    method: 'POST',
+    body: JSON.stringify({ mode, spreadsheet_id: spreadsheetId }),
+  })
 }

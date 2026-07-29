@@ -17,6 +17,7 @@
 - 前端透過 `/api` 存取後端；Vite 開發伺服器代理到 `127.0.0.1:8000`。
 - production 前端將 React、React Flow、Tiptap／ProseMirror、圖示與其他供應商套件拆成可長期快取的獨立 chunk；素材選擇器以動態 import 延遲到實際開啟時載入。
 - Figma 發佈不使用無法寫入任意圖層的 REST API。後端把最新快照原子寫入本機資料目錄，`figma-plugin/` 接收器再透過 loopback 端點讀取快照，使用 Plugin API 建立或更新可編輯圖層；資料不離開使用者電腦。
+- Google Sheets 發佈以桌面 OAuth 2.0 + PKCE 經 loopback callback 連結帳戶，只要求 `spreadsheets` scope。refresh token 在 Windows 使用 DPAPI 綁定目前使用者加密，OAuth 用戶端與發佈對照則保存在應用程式資料目錄，不進入專案備份。
 
 ## 資料邊界
 
@@ -39,11 +40,12 @@
 ## 匯出
 
 - HTML：單一 `index.html` 內嵌 CSS、JS 與 JSON，能直接以 `file://` 開啟；節點封面的圖片標註會在閱讀頁疊加呈現。
-- XLSX：由相同資料模型產生六張工作表。
+- XLSX：由與 Google Sheets 發佈共用的資料模型產生七張工作表，第七張為隱藏 UUID 對照資料。
 - PDF：與離線網頁共用 `export_payload` 與 Tiptap HTML 轉換，再由 Playwright 驅動本機 Edge／Chrome 輸出含封面、路線總覽、圖片標註及逐節點內容的 A4 文件。
 - STORYZIP：以 SQLite backup API 取得一致資料庫快照，再與 manifest、素材及附件封裝；還原前檢查必要檔案與 zip-slip 路徑。
 - FIGMA：保存版本化 JSON 快照，包含節點座標、封面、圖片標註、摘要、章節、連線、變數與旗標效果；接收器以專案 ID／revision 標記根 Frame，同一專案再次匯入時替換舊 Frame。
+- GOOGLE SHEETS：以 `values.batchClear` 只清除七張受管表的固定欄範圍，再用 `values.batchUpdate` 的 RAW 模式寫入。缺少的受管表會建立，但不刪除任何既有表；`99_人工備註` 只在首次建立時寫入說明，之後不讀取、不清除、不覆寫。
 
 ## 下一階段
 
-Google Sheets 單向發佈、靜態版獨立 build target 與 Windows 程式碼簽章。
+素材／角色／地點資料區深化、靜態版獨立 build target 與 Windows 程式碼簽章。

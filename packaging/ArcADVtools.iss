@@ -1,5 +1,5 @@
 #define MyAppName "敘事工坊"
-#define MyAppVersion "0.1.4"
+#define MyAppVersion "0.1.5"
 #define MyAppPublisher "ArcADVtools"
 #define MyAppExeName "ArcADVtools.exe"
 
