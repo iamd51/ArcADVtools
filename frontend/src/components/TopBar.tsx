@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { ArchiveRestore, BookOpenText, CheckCircle2, ChevronDown, Download, FileDown, FileSpreadsheet, FileText, Globe2, HardDriveDownload, Image as ImageIcon, LoaderCircle, MapPin, MessageSquareText, Paperclip, Plus, Save, Search, Users, Variable as VariableIcon, X } from 'lucide-react'
 import { publishToFigma, restoreProject, searchProject } from '../api'
 import { STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
@@ -6,6 +6,8 @@ import { useStoryStore } from '../store'
 import type { RailSection } from '../store'
 import type { SearchResult, SearchResultKind } from '../types'
 import { ProjectManager } from './ProjectManager'
+
+const GoogleSheetsPublishDialog = lazy(() => import('./GoogleSheetsPublishDialog').then((module) => ({ default: module.GoogleSheetsPublishDialog })))
 
 const searchKindLabels: Record<SearchResultKind, string> = {
   node: '節點', document: '劇情正文', script: '開發腳本', character: '角色', location: '地點', variable: '變數', asset: '素材', attachment: '附件',
@@ -42,6 +44,7 @@ export function TopBar() {
   const [searchOpen, setSearchOpen] = useState(false)
   const [searching, setSearching] = useState(false)
   const [figmaPublishing, setFigmaPublishing] = useState(false)
+  const [googleSheetsOpen, setGoogleSheetsOpen] = useState(false)
   const [figmaNotice, setFigmaNotice] = useState<{ message: string; error?: boolean } | null>(null)
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [activeResult, setActiveResult] = useState(0)
@@ -141,7 +144,7 @@ export function TopBar() {
     <header className="topbar">
       <div className="brand-block">
         <div className="brand-mark" aria-hidden="true">羽</div>
-        <div><strong>敘事工坊</strong><span>v0.1.4</span></div>
+        <div><strong>敘事工坊</strong><span>v0.1.5</span></div>
       </div>
       <ProjectManager />
       <div className="new-node-wrap" ref={menuRef}>
@@ -157,13 +160,14 @@ export function TopBar() {
         <button className="button" onClick={() => setExportMenuOpen((value) => !value)}><Download size={17} />匯出<ChevronDown size={14} /></button>
         {exportMenuOpen && <div className="dropdown-menu export-menu">
           <button onClick={() => { download('html'); setExportMenuOpen(false) }}><Globe2 size={15} />離線 HTML</button>
+          <button onClick={() => { download('xlsx'); setExportMenuOpen(false) }}><FileSpreadsheet size={15} />Excel 開發資料</button>
           <button onClick={() => { window.location.href = `/api/projects/${graph?.project.id}/backup`; setExportMenuOpen(false) }}><HardDriveDownload size={15} />建立 .storyzip 備份</button>
           <button disabled={restoring} onClick={() => restoreRef.current?.click()}><ArchiveRestore size={15} />{restoring ? '還原中…' : '還原備份到新位置'}</button>
           <input ref={restoreRef} hidden type="file" accept=".storyzip" onChange={(event) => void restoreBackup(event.target.files?.[0])} />
         </div>}
       </div>
       <button className="button" onClick={() => download('html')}><Globe2 size={17} />發布唯讀網頁</button>
-      <button className="button sheet" onClick={() => download('xlsx')}><FileSpreadsheet size={17} />Excel</button>
+      <button className="button sheet" disabled={!graph} onClick={() => setGoogleSheetsOpen(true)}><FileSpreadsheet size={17} />Google Sheets</button>
       <button className="button pdf" onClick={() => download('pdf')}><FileDown size={17} />PDF</button>
       <button className="button figma" disabled={figmaPublishing || !graph} onClick={() => void publishFigma()}>{figmaPublishing ? <LoaderCircle className="spin" size={17} /> : <FigmaMark size={17} />}{figmaPublishing ? '發佈中…' : 'Figma'}</button>
       <button className="button check" onClick={() => void runValidation()}><CheckCircle2 size={17} />檢查流程</button>
@@ -179,6 +183,7 @@ export function TopBar() {
         <time>{new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}</time>
       </div>
       {figmaNotice && <div className={`figma-publish-notice ${figmaNotice.error ? 'error' : ''}`} role="status" aria-live="polite"><FigmaMark size={16} /><span>{figmaNotice.message}</span><button title="關閉通知" onClick={() => setFigmaNotice(null)}><X size={14} /></button></div>}
+      {googleSheetsOpen && graph && <Suspense fallback={null}><GoogleSheetsPublishDialog projectId={graph.project.id} projectName={graph.project.name} onBeforePublish={forceSave} onClose={() => setGoogleSheetsOpen(false)} /></Suspense>}
     </header>
   )
 }

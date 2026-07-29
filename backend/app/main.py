@@ -17,20 +17,37 @@ import tempfile
 import threading
 import uuid
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from PIL import Image, ImageOps
 from sqlalchemy import create_engine, event, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from .google_sheets import (
+    GoogleSheetsError,
+    atomic_json_write,
+    authorization_url,
+    exchange_authorization_code,
+    load_google_token,
+    load_json,
+    load_oauth_client,
+    normalize_spreadsheet_id,
+    pkce_pair,
+    refresh_access_token,
+    revoke_token,
+    save_google_token,
+    save_oauth_client,
+    sheets_api_request,
+)
 from .migrations import SCHEMA_REVISION, migrate_database, update_manifest_schema
 from .models import Attachment, Asset, AssetUsage, Chapter, Character, Location, NodeDocument, NodeRevision, Project, ScriptBlock, StoryEdge, StoryNode, Variable, VariableEffect, now_iso
 from .projects import create_project, delete_custom_template, list_project_templates, save_custom_template
@@ -48,6 +65,8 @@ FIGMA_LATEST_FILE = FIGMA_PUBLISH_ROOT / "latest.json"
 ACTIVE_STATE_FILE = ROOT / ".storyplanner-active.json"
 PROJECT_REGISTRY_FILE = ROOT / ".storyplanner-projects.json"
 BACKUP_SETTINGS_FILE = ROOT / ".storyplanner-backup-settings.json"
+GOOGLE_OAUTH_CLIENT_FILE = ROOT / ".storyplanner-google-oauth-client.json"
+GOOGLE_OAUTH_TOKEN_FILE = ROOT / ".storyplanner-google-oauth-token.json"
 FRONTEND_ASSETS = BUNDLE_ROOT / "frontend" / "public" / "assets"
 bundled_sample = BUNDLE_ROOT / "sample-project" / "幽町奇譚.storyproject"
 if not DEFAULT_PROJECT_DIR.is_dir() and bundled_sample.is_dir():
@@ -60,6 +79,8 @@ FIGMA_PUBLISH_ROOT.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_BACKUP_SETTINGS = {"enabled": True, "interval_minutes": 10, "retention_count": 20}
 BACKUP_LOCK = threading.Lock()
+GOOGLE_OAUTH_LOCK = threading.Lock()
+GOOGLE_OAUTH_STATES: dict[str, dict[str, Any]] = {}
 
 
 def enable_foreign_keys(dbapi_connection, _) -> None:
@@ -265,7 +286,7 @@ with SessionLocal() as initial_session:
         backfill_seed_assets(initial_session)
         initial_session.commit()
 
-app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.4")
+app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.5")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "https://www.figma.com", "https://figma.com", "null"],
@@ -295,6 +316,7 @@ LOCATION_FIELDS = ["id", "name", "region", "description", "notes", "status"]
 REVISION_FIELDS = ["id", "node_id", "sequence", "reason", "summary", "content_hash", "restored_from_id", "created_at"]
 REVISION_RETENTION = 100
 ANNOTATION_TYPES = {"arrow", "rectangle", "number", "text", "blur"}
+APP_VERSION = "0.1.5"
 
 
 def row_dict(row: Any, fields: list[str]) -> dict[str, Any]:
@@ -2649,60 +2671,358 @@ async def restore_project(file: UploadFile = File(...)) -> dict[str, Any]:
     return {"ok": True, "project_name": manifest.get("name", base_name), "restored_path": str(destination)}
 
 
+def spreadsheet_publish_tables(session: Session, project_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    data = graph_data(session, project_id)
+    node_by_id = {node["id"]: node for node in data["nodes"]}
+    chapter_by_id = {chapter["id"]: chapter for chapter in data["chapters"]}
+    outline = [["節點 ID", "章節", "標題", "類型", "摘要", "封面網址", "前置", "出口", "狀態"]]
+    for node in data["nodes"]:
+        previous = "、".join(node_by_id.get(edge["source_node_id"], {}).get("readable_id", "?") for edge in data["edges"] if edge["target_node_id"] == node["id"])
+        following = "、".join(node_by_id.get(edge["target_node_id"], {}).get("readable_id", "?") for edge in data["edges"] if edge["source_node_id"] == node["id"])
+        outline.append([
+            node["readable_id"], chapter_by_id.get(node["chapter_id"], {}).get("title", ""), node["title"],
+            NODE_TYPE_LABELS.get(node["node_type"], node["node_type"]), node["summary"], node.get("cover_url", ""), previous, following, node["status"],
+        ])
+
+    scripts = [["節點 ID", "行號", "類型", "角色", "表情", "內容", "背景", "音效", "演出／備註"]]
+    script_rows = list(session.scalars(select(ScriptBlock).where(ScriptBlock.node_id.in_(list(node_by_id))).order_by(ScriptBlock.node_id, ScriptBlock.sort_order))) if node_by_id else []
+    for block in script_rows:
+        scripts.append([
+            node_by_id.get(block.node_id, {}).get("readable_id", "?"), block.sort_order, block.block_type,
+            block.speaker, block.expression, block.text, block.background, block.sound, "；".join(value for value in (block.command, block.notes) if value),
+        ])
+
+    choices = [["來源節點", "標籤／選項", "條件", "跳轉目標", "連線類型"]]
+    for edge in data["edges"]:
+        choices.append([
+            node_by_id.get(edge["source_node_id"], {}).get("readable_id", "?"), edge["label"], edge["condition_expression"],
+            node_by_id.get(edge["target_node_id"], {}).get("readable_id", "?"), edge["edge_type"],
+        ])
+
+    variables = [["名稱", "型別", "初始值", "設定位置", "使用位置", "說明"]]
+    operation_labels = {"set": "設為", "add": "增加", "subtract": "減少", "toggle": "切換"}
+    timing_labels = {"enter": "進入", "exit": "完成"}
+    for variable in data["variables"]:
+        settings = []
+        for effect in data["variable_effects"]:
+            if effect["variable_id"] != variable["id"]:
+                continue
+            node = node_by_id.get(effect["node_id"], {})
+            value = f" {effect['value']}" if effect.get("value") else ""
+            settings.append(f"{node.get('readable_id', '?')}（{timing_labels.get(effect['timing'], effect['timing'])}：{operation_labels.get(effect['operation'], effect['operation'])}{value}）")
+        usages = []
+        token = re.compile(rf"(?<![A-Za-z0-9_\u4e00-\u9fff]){re.escape(variable['name'])}(?![A-Za-z0-9_\u4e00-\u9fff])")
+        for node in data["nodes"]:
+            if token.search(node.get("condition_expression", "")):
+                usages.append(node["readable_id"])
+        for edge in data["edges"]:
+            if token.search(edge.get("condition_expression", "")):
+                usages.append(f"{node_by_id.get(edge['source_node_id'], {}).get('readable_id', '?')} 連線")
+        variables.append([
+            variable["name"], variable["data_type"], variable["initial_value"], "、".join(settings) or "—",
+            "、".join(dict.fromkeys(usages)) or "—", variable["description"],
+        ])
+
+    assets = [["素材 ID", "類型", "名稱", "節點／使用位置", "狀態", "相對路徑"]]
+    asset_rows = list(session.scalars(select(Asset).where(Asset.project_id == project_id).order_by(Asset.name)))
+    for asset in asset_rows:
+        usages = list(session.scalars(select(AssetUsage).where(AssetUsage.asset_id == asset.id)))
+        assets.append([asset.id, asset.kind, asset.name, "、".join(item.entity_id for item in usages), asset.status, asset.relative_path])
+
+    revisions = [
+        ["專案", "版本", "匯出時間", "資料格式"],
+        [data["project"]["name"], APP_VERSION, datetime.now().isoformat(timespec="minutes"), f"storyproject schema {SCHEMA_REVISION.split('_', 1)[0].lstrip('0') or '0'}"],
+    ]
+    metadata = [["實體", "可讀編號／名稱", "UUID"]]
+    metadata.extend(["章節", chapter["title"], chapter["id"]] for chapter in data["chapters"])
+    metadata.extend(["節點", node["readable_id"], node["id"]] for node in data["nodes"])
+    metadata.extend(["連線", edge.get("label") or edge["edge_type"], edge["id"]] for edge in data["edges"])
+    metadata.extend(["腳本", f"{node_by_id.get(block.node_id, {}).get('readable_id', '?')} #{block.sort_order}", block.id] for block in script_rows)
+    metadata.extend(["變數", variable["name"], variable["id"]] for variable in data["variables"])
+    metadata.extend(["素材", asset.name, asset.id] for asset in asset_rows)
+    tables = [
+        {"title": "01_劇情大綱", "values": outline},
+        {"title": "02_完整腳本", "values": scripts},
+        {"title": "03_選項與分支", "values": choices},
+        {"title": "04_變數與旗標", "values": variables},
+        {"title": "05_素材需求", "values": assets},
+        {"title": "06_修改資訊", "values": revisions},
+        {"title": "07_ArcNote資料", "values": metadata, "hidden": True},
+    ]
+    return data, tables
+
+
+GOOGLE_MANUAL_SHEET = "99_人工備註"
+
+
+def google_sheets_http_error(exc: GoogleSheetsError) -> HTTPException:
+    return HTTPException(exc.status_code, exc.message)
+
+
+def google_publish_state_file(project_id: str) -> Path:
+    if project_id != ACTIVE_PROJECT_ID:
+        raise HTTPException(409, "請先開啟要發佈的專案。")
+    return PROJECT_DIR / "publish" / "google-sheets.json"
+
+
+def google_table_preview(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "title": table["title"],
+            "row_count": max(len(table["values"]) - 1, 0),
+            "column_count": max((len(row) for row in table["values"]), default=0),
+            "hidden": bool(table.get("hidden")),
+        }
+        for table in tables
+    ]
+
+
+@app.get("/api/projects/{project_id}/publishes/google-sheets/status")
+def google_sheets_status(project_id: str) -> dict[str, Any]:
+    connection_error = ""
+    try:
+        client = load_oauth_client(GOOGLE_OAUTH_CLIENT_FILE)
+    except GoogleSheetsError as exc:
+        raise google_sheets_http_error(exc) from exc
+    try:
+        token_payload, refresh_token = load_google_token(GOOGLE_OAUTH_TOKEN_FILE)
+    except GoogleSheetsError as exc:
+        token_payload, refresh_token = {}, ""
+        connection_error = exc.message
+    with SessionLocal() as session:
+        _, tables = spreadsheet_publish_tables(session, project_id)
+    published = load_json(google_publish_state_file(project_id))
+    return {
+        "configured": bool(client),
+        "connected": bool(client and refresh_token),
+        "account_email": str(token_payload.get("email", "")),
+        "secure_storage": token_payload.get("storage") == "windows-dpapi",
+        "connection_error": connection_error,
+        "spreadsheet": published or None,
+        "tables": google_table_preview(tables),
+        "manual_sheet": GOOGLE_MANUAL_SHEET,
+    }
+
+
+@app.post("/api/google-sheets/oauth-client")
+async def upload_google_oauth_client(file: UploadFile = File(...)) -> dict[str, Any]:
+    if not (file.filename or "").lower().endswith(".json"):
+        raise HTTPException(400, "請選擇 Google Cloud 下載的 OAuth JSON 檔案。")
+    content = await file.read()
+    if len(content) > 64 * 1024:
+        raise HTTPException(413, "OAuth JSON 檔案異常過大。")
+    try:
+        value = json.loads(content.decode("utf-8-sig"))
+        previous = load_oauth_client(GOOGLE_OAUTH_CLIENT_FILE)
+        client = save_oauth_client(GOOGLE_OAUTH_CLIENT_FILE, value)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(400, "OAuth JSON 格式無法辨識。") from exc
+    except GoogleSheetsError as exc:
+        raise google_sheets_http_error(exc) from exc
+    if previous.get("client_id") and previous.get("client_id") != client["client_id"]:
+        GOOGLE_OAUTH_TOKEN_FILE.unlink(missing_ok=True)
+    return {"ok": True, "client_id_hint": f"…{client['client_id'][-28:]}"}
+
+
+@app.post("/api/google-sheets/oauth/start")
+def start_google_oauth(request: Request) -> dict[str, str]:
+    client = load_oauth_client(GOOGLE_OAUTH_CLIENT_FILE)
+    if not client:
+        raise HTTPException(409, "請先匯入 Google Cloud 的電腦版 OAuth JSON。")
+    verifier, challenge = pkce_pair()
+    state = uuid.uuid4().hex
+    redirect_uri = f"{str(request.base_url).rstrip('/')}/api/google-sheets/oauth/callback"
+    now = datetime.now(timezone.utc)
+    with GOOGLE_OAUTH_LOCK:
+        expired = [key for key, item in GOOGLE_OAUTH_STATES.items() if item["expires_at"] <= now]
+        for key in expired:
+            GOOGLE_OAUTH_STATES.pop(key, None)
+        GOOGLE_OAUTH_STATES[state] = {
+            "verifier": verifier,
+            "redirect_uri": redirect_uri,
+            "expires_at": now + timedelta(minutes=10),
+        }
+    return {"authorization_url": authorization_url(client, redirect_uri, state, challenge)}
+
+
+def google_oauth_callback_page(ok: bool, message: str) -> HTMLResponse:
+    event = json.dumps({"type": "arcnote-google-oauth", "ok": ok, "message": message}, ensure_ascii=False)
+    title = "Google Sheets 已連結" if ok else "Google Sheets 連結失敗"
+    tone = "#198754" if ok else "#c2414b"
+    body = f"""<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>{html.escape(title)}</title>
+<body style="font-family:system-ui,sans-serif;background:#f4f7fb;color:#18324c;display:grid;place-items:center;min-height:100vh;margin:0">
+<main style="background:white;border:1px solid #dce4ec;border-radius:16px;padding:32px;max-width:420px;box-shadow:0 20px 50px #2343">
+<h1 style="font-size:21px;margin:0 0 12px;color:{tone}">{html.escape(title)}</h1><p style="line-height:1.65;margin:0">{html.escape(message)}</p>
+<p style="color:#6c7b8d;font-size:13px">這個視窗可以關閉了。</p></main>
+<script>if(window.opener)window.opener.postMessage({event},window.location.origin);</script></body></html>"""
+    return HTMLResponse(body, status_code=200 if ok else 400)
+
+
+@app.get("/api/google-sheets/oauth/callback")
+def finish_google_oauth(state: str = "", code: str = "", error: str = "") -> HTMLResponse:
+    with GOOGLE_OAUTH_LOCK:
+        pending = GOOGLE_OAUTH_STATES.pop(state, None)
+    if error:
+        return google_oauth_callback_page(False, "Google 未授權 ArcNote 存取試算表。")
+    if not pending or pending["expires_at"] <= datetime.now(timezone.utc):
+        return google_oauth_callback_page(False, "授權要求已過期，請回到 ArcNote 重新連結。")
+    if not code:
+        return google_oauth_callback_page(False, "Google 沒有回傳授權碼。")
+    try:
+        client = load_oauth_client(GOOGLE_OAUTH_CLIENT_FILE)
+        token = exchange_authorization_code(client, code, pending["redirect_uri"], pending["verifier"])
+        save_google_token(GOOGLE_OAUTH_TOKEN_FILE, token)
+    except GoogleSheetsError as exc:
+        return google_oauth_callback_page(False, exc.message)
+    return google_oauth_callback_page(True, "帳戶已連結，可以回到 ArcNote 發佈。")
+
+
+@app.delete("/api/google-sheets/connection")
+def disconnect_google_sheets() -> dict[str, bool]:
+    try:
+        _, refresh_token = load_google_token(GOOGLE_OAUTH_TOKEN_FILE)
+        if refresh_token:
+            revoke_token(refresh_token)
+    except GoogleSheetsError:
+        pass
+    GOOGLE_OAUTH_TOKEN_FILE.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+def google_sheet_properties(metadata: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        str(item.get("properties", {}).get("title", "")): item.get("properties", {})
+        for item in metadata.get("sheets", [])
+        if item.get("properties", {}).get("title")
+    }
+
+
+def google_header_color() -> dict[str, float]:
+    return {"red": 49 / 255, "green": 91 / 255, "blue": 133 / 255}
+
+
+def google_format_requests(tables: list[dict[str, Any]], properties: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    requests: list[dict[str, Any]] = []
+    for table in tables:
+        sheet_id = properties[table["title"]]["sheetId"]
+        columns = max((len(row) for row in table["values"]), default=1)
+        rows = max(len(table["values"]), 1)
+        requests.extend([
+            {"updateSheetProperties": {
+                "properties": {"sheetId": sheet_id, "gridProperties": {"frozenRowCount": 1}, "hidden": bool(table.get("hidden"))},
+                "fields": "gridProperties.frozenRowCount,hidden",
+            }},
+            {"repeatCell": {
+                "range": {"sheetId": sheet_id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": columns},
+                "cell": {"userEnteredFormat": {
+                    "backgroundColor": google_header_color(),
+                    "textFormat": {"foregroundColor": {"red": 1, "green": 1, "blue": 1}, "bold": True},
+                    "verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP",
+                }},
+                "fields": "userEnteredFormat(backgroundColor,textFormat,verticalAlignment,wrapStrategy)",
+            }},
+            {"autoResizeDimensions": {"dimensions": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": 0, "endIndex": columns}}},
+            {"setBasicFilter": {"filter": {"range": {"sheetId": sheet_id, "startRowIndex": 0, "endRowIndex": rows, "startColumnIndex": 0, "endColumnIndex": columns}}}},
+        ])
+    return requests
+
+
+@app.post("/api/projects/{project_id}/publishes/google-sheets")
+def publish_to_google_sheets(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        client = load_oauth_client(GOOGLE_OAUTH_CLIENT_FILE)
+        _, refresh_token = load_google_token(GOOGLE_OAUTH_TOKEN_FILE)
+        if not client or not refresh_token:
+            raise GoogleSheetsError(409, "請先連結 Google 帳戶。")
+        access_token = refresh_access_token(client, refresh_token)
+        state_file = google_publish_state_file(project_id)
+        previous = load_json(state_file)
+        mode = str(payload.get("mode", "create_new"))
+        if mode not in {"create_new", "update_existing"}:
+            raise GoogleSheetsError(400, "未知的 Google Sheets 發佈模式。")
+        with SessionLocal() as session:
+            data, tables = spreadsheet_publish_tables(session, project_id)
+
+        created = mode == "create_new"
+        if created:
+            sheet_specs = [
+                {"properties": {"title": table["title"], "hidden": bool(table.get("hidden"))}}
+                for table in tables
+            ]
+            sheet_specs.append({"properties": {"title": GOOGLE_MANUAL_SHEET}})
+            created_sheet = sheets_api_request("POST", "/spreadsheets", access_token, payload={
+                "properties": {"title": f"{data['project']['name']}｜ArcNote 開發資料"},
+                "sheets": sheet_specs,
+            })
+            spreadsheet_id = normalize_spreadsheet_id(str(created_sheet.get("spreadsheetId", "")))
+        else:
+            raw_id = str(payload.get("spreadsheet_id") or previous.get("spreadsheet_id") or "")
+            spreadsheet_id = normalize_spreadsheet_id(raw_id)
+
+        metadata = sheets_api_request("GET", f"/spreadsheets/{spreadsheet_id}", access_token, params={"fields": "spreadsheetId,spreadsheetUrl,properties.title,sheets.properties"})
+        properties = google_sheet_properties(metadata)
+        missing = [table["title"] for table in tables if table["title"] not in properties]
+        manual_missing = GOOGLE_MANUAL_SHEET not in properties
+        manual_needs_initial_values = created or manual_missing
+        if manual_missing:
+            missing.append(GOOGLE_MANUAL_SHEET)
+        if missing:
+            sheets_api_request("POST", f"/spreadsheets/{spreadsheet_id}:batchUpdate", access_token, payload={
+                "requests": [{"addSheet": {"properties": {"title": title, "hidden": title == "07_ArcNote資料"}}} for title in missing]
+            })
+            metadata = sheets_api_request("GET", f"/spreadsheets/{spreadsheet_id}", access_token, params={"fields": "spreadsheetId,spreadsheetUrl,properties.title,sheets.properties"})
+            properties = google_sheet_properties(metadata)
+
+        clear_ranges = []
+        value_data = []
+        for table in tables:
+            columns = max((len(row) for row in table["values"]), default=1)
+            clear_ranges.append(f"'{table['title']}'!A:{get_column_letter(columns)}")
+            value_data.append({"range": f"'{table['title']}'!A1", "majorDimension": "ROWS", "values": table["values"]})
+        sheets_api_request("POST", f"/spreadsheets/{spreadsheet_id}/values:batchClear", access_token, payload={"ranges": clear_ranges})
+        if manual_needs_initial_values:
+            value_data.append({
+                "range": f"'{GOOGLE_MANUAL_SHEET}'!A1",
+                "majorDimension": "ROWS",
+                "values": [["節點 ID／主題", "人工備註"], ["（這張工作表由團隊自由使用）", "ArcNote 後續發佈不會清除或覆寫這裡。"]],
+            })
+        sheets_api_request("POST", f"/spreadsheets/{spreadsheet_id}/values:batchUpdate", access_token, payload={
+            "valueInputOption": "RAW", "includeValuesInResponse": False, "data": value_data,
+        })
+        sheets_api_request("POST", f"/spreadsheets/{spreadsheet_id}:batchUpdate", access_token, payload={
+            "requests": google_format_requests(tables, properties),
+        })
+
+        published_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        canonical = json.dumps(tables, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        result = {
+            "project_name": data["project"]["name"],
+            "spreadsheet_id": spreadsheet_id,
+            "spreadsheet_url": str(metadata.get("spreadsheetUrl") or f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit"),
+            "spreadsheet_title": str(metadata.get("properties", {}).get("title") or f"{data['project']['name']}｜ArcNote 開發資料"),
+            "created": created,
+            "published_at": published_at,
+            "revision": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "sheet_count": len(tables),
+            "row_count": sum(max(len(table["values"]) - 1, 0) for table in tables),
+        }
+        atomic_json_write(state_file, result)
+        return result
+    except GoogleSheetsError as exc:
+        raise google_sheets_http_error(exc) from exc
+
+
 @app.get("/api/projects/{project_id}/exports/xlsx")
 def export_xlsx(project_id: str) -> FileResponse:
     with SessionLocal() as session:
-        data = graph_data(session, project_id)
-        node_by_id = {node["id"]: node for node in data["nodes"]}
-        chapter_by_id = {chapter["id"]: chapter for chapter in data["chapters"]}
+        data, tables = spreadsheet_publish_tables(session, project_id)
         workbook = Workbook()
-        outline = workbook.active
-        outline.title = "01_劇情大綱"
-        outline.append(["節點 ID", "章節", "標題", "類型", "摘要", "前置", "出口", "狀態"])
-        for node in data["nodes"]:
-            prev = "、".join(node_by_id.get(edge["source_node_id"], {}).get("readable_id", "?") for edge in data["edges"] if edge["target_node_id"] == node["id"])
-            nxt = "、".join(node_by_id.get(edge["target_node_id"], {}).get("readable_id", "?") for edge in data["edges"] if edge["source_node_id"] == node["id"])
-            outline.append([node["readable_id"], chapter_by_id[node["chapter_id"]]["title"], node["title"], NODE_TYPE_LABELS.get(node["node_type"], node["node_type"]), node["summary"], prev, nxt, node["status"]])
-        scripts = workbook.create_sheet("02_完整腳本")
-        scripts.append(["節點 ID", "行號", "類型", "角色", "表情", "內容", "背景", "音效", "演出／備註"])
-        for node in data["nodes"]:
-            blocks = session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node["id"]).order_by(ScriptBlock.sort_order))
-            for block in blocks:
-                scripts.append([node["readable_id"], block.sort_order, block.block_type, block.speaker, block.expression, block.text, block.background, block.sound, block.notes])
-        choices = workbook.create_sheet("03_選項與分支")
-        choices.append(["來源節點", "標籤／選項", "條件", "跳轉目標", "連線類型"])
-        for edge in data["edges"]:
-            choices.append([node_by_id.get(edge["source_node_id"], {}).get("readable_id"), edge["label"], edge["condition_expression"], node_by_id.get(edge["target_node_id"], {}).get("readable_id"), edge["edge_type"]])
-        variables = workbook.create_sheet("04_變數與旗標")
-        variables.append(["名稱", "型別", "初始值", "設定位置", "使用位置", "說明"])
-        operation_labels = {"set": "設為", "add": "增加", "subtract": "減少", "toggle": "切換"}
-        timing_labels = {"enter": "進入", "exit": "完成"}
-        for variable in data["variables"]:
-            settings = []
-            for effect in data["variable_effects"]:
-                if effect["variable_id"] != variable["id"]:
-                    continue
-                node = node_by_id.get(effect["node_id"], {})
-                value = f" {effect['value']}" if effect.get("value") else ""
-                settings.append(f"{node.get('readable_id', '?')}（{timing_labels.get(effect['timing'], effect['timing'])}：{operation_labels.get(effect['operation'], effect['operation'])}{value}）")
-            usages = []
-            token = re.compile(rf"(?<![A-Za-z0-9_\u4e00-\u9fff]){re.escape(variable['name'])}(?![A-Za-z0-9_\u4e00-\u9fff])")
-            for node in data["nodes"]:
-                if token.search(node.get("condition_expression", "")):
-                    usages.append(node["readable_id"])
-            for edge in data["edges"]:
-                if token.search(edge.get("condition_expression", "")):
-                    usages.append(f"{node_by_id.get(edge['source_node_id'], {}).get('readable_id', '?')} 連線")
-            variables.append([variable["name"], variable["data_type"], variable["initial_value"], "、".join(settings) or "—", "、".join(dict.fromkeys(usages)) or "—", variable["description"]])
-        assets = workbook.create_sheet("05_素材需求")
-        assets.append(["素材 ID", "類型", "名稱", "節點／使用位置", "狀態", "相對路徑"])
-        for asset in session.scalars(select(Asset).where(Asset.project_id == project_id)):
-            usages = session.scalars(select(AssetUsage).where(AssetUsage.asset_id == asset.id))
-            assets.append([asset.id, asset.kind, asset.name, "、".join(item.entity_id for item in usages), asset.status, asset.relative_path])
-        revisions = workbook.create_sheet("06_修改資訊")
-        revisions.append(["專案", "版本", "匯出時間", "資料格式"])
-        revisions.append([data["project"]["name"], "0.1.4", datetime.now().isoformat(timespec="minutes"), "storyproject schema 4"])
-        for sheet in workbook.worksheets:
+        workbook.remove(workbook.active)
+        for table in tables:
+            sheet = workbook.create_sheet(table["title"])
+            for row in table["values"]:
+                sheet.append(row)
+            sheet.sheet_state = "hidden" if table.get("hidden") else "visible"
             style_sheet(sheet)
         path = EXPORTS / f"{data['project']['name']}_開發資料.xlsx"
         workbook.save(path)
