@@ -25,6 +25,7 @@ api.log
 api-error.log
 web.log
 web-error.log
+launcher-error.log
 sample-project/*.storyproject/exports/*
 !sample-project/*.storyproject/exports/.gitkeep
 .e2e-data-*/
