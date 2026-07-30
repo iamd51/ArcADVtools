@@ -5,6 +5,16 @@ $apiLog = Join-Path $projectRoot 'api.log'
 $apiErrorLog = Join-Path $projectRoot 'api-error.log'
 $webLog = Join-Path $projectRoot 'web.log'
 $webErrorLog = Join-Path $projectRoot 'web-error.log'
+$launcherErrorLog = Join-Path $projectRoot 'launcher-error.log'
+
+trap {
+    $message = "[$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))] $($_.Exception.Message)"
+    $message | Out-File -LiteralPath $launcherErrorLog -Encoding UTF8 -Append
+    Write-Host '敘事工坊啟動失敗。' -ForegroundColor Red
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    Write-Host "詳細記錄：$launcherErrorLog"
+    exit 1
+}
 
 Set-Location -LiteralPath $projectRoot
 
@@ -50,9 +60,7 @@ for ($attempt = 0; $attempt -lt 40; $attempt++) {
 }
 
 if (-not ($apiReady -and $webReady)) {
-    Write-Host '敘事工坊未能完整啟動，請查看 api-error.log 與 web-error.log。' -ForegroundColor Red
-    Read-Host '按 Enter 關閉'
-    exit 1
+    throw '敘事工坊未能完整啟動，請查看 api-error.log 與 web-error.log。'
 }
 
 @{

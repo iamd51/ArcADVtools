@@ -15,7 +15,7 @@ function Stop-RecordedProcessTree([int]$rootId) {
         Stop-RecordedProcessTree -rootId $child.ProcessId
     }
     if (Get-Process -Id $rootId -ErrorAction SilentlyContinue) {
-        Stop-Process -Id $rootId -Force
+        Stop-Process -Id $rootId -Force -ErrorAction SilentlyContinue
     }
 }
 
