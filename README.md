@@ -23,6 +23,8 @@ Local-first 的遊戲劇情路線圖、正文與開發腳本編輯器。它把�
 
 Windows 可直接雙擊 [啟動敘事工坊.bat](啟動敘事工坊.bat)。需要關閉背景服務時，雙擊 [停止敘事工坊.bat](停止敘事工坊.bat)。第一次啟動會自動補齊必要套件。
 
+若啟動失敗，命令視窗會保留錯誤訊息；詳細原因會寫入根目錄的 `launcher-error.log`，API 與網頁服務的輸出則分別位於 `api-error.log`、`web-error.log`。
+
 正式安裝測試版位於 `packaging/installer/ArcADVtools-Setup-0.1.5.exe`。安裝後不需要另外安裝 Python 或 Node；啟動時會開啟本機網頁，背景服務可從 Windows 系統匣的「敘事工坊」圖示重新開啟或結束。安裝版資料保存在 `%LOCALAPPDATA%\ArcADVtools`，解除安裝不會刪除使用者專案。
 
 開發模式也可使用：
