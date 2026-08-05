@@ -23,6 +23,16 @@ if (-not (Test-Path -LiteralPath $executable) -or -not (Test-Path -LiteralPath $
     throw '安裝後缺少主程式、解除安裝程式或 Figma 接收器。'
 }
 
+$assetRoot = Join-Path $installRoot '_internal\frontend\dist\app-static'
+$currentAsset = Get-ChildItem -LiteralPath $assetRoot -Filter '*.js' | Select-Object -First 1
+if (-not $currentAsset) { throw '安裝後缺少前端資源。' }
+$staleAsset = Join-Path $assetRoot 'obsolete-cache-file.js'
+Copy-Item -LiteralPath $currentAsset.FullName -Destination $staleAsset
+$overwriteSetup = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$installRoot") -WindowStyle Hidden -Wait -PassThru
+if ($overwriteSetup.ExitCode -ne 0) { throw "覆蓋安裝程式錯誤碼：$($overwriteSetup.ExitCode)" }
+$staleAssetsRemoved = -not (Test-Path -LiteralPath $staleAsset)
+if (-not $staleAssetsRemoved) { throw '覆蓋安裝後仍殘留舊版前端資源。' }
+
 $env:ARCADV_DATA_ROOT = $dataRoot
 $env:ARCADV_NO_BROWSER = '1'
 $process = Start-Process -FilePath $executable -WindowStyle Hidden -PassThru
@@ -53,6 +63,8 @@ try {
     if ($pageStatus -ne 200 -or -not $sampleExists -or -not $figmaReady -or -not $variableEffectsReady -or -not $backupReady) { throw '安裝版首頁、示範資料、旗標效果、備份中心或 Figma 發佈資料不完整。' }
     [PSCustomObject]@{
         SetupExitCode = $setup.ExitCode
+        OverwriteExitCode = $overwriteSetup.ExitCode
+        StaleAssetsRemoved = $staleAssetsRemoved
         AppHealth = $health.status
         PageStatus = $pageStatus
         SampleCopied = $sampleExists
