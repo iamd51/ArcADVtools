@@ -1,7 +1,6 @@
 from pathlib import Path
 
-from backend import desktop
-from backend.desktop_window import WINDOW_MIN_SIZE, start_desktop_window
+from backend.desktop_window import DESKTOP_INDEX_HEADERS, WINDOW_MIN_SIZE, start_desktop_window, versioned_app_url
 
 
 class FakeWebview:
@@ -38,15 +37,15 @@ def test_desktop_window_uses_resizable_zoomable_webview2_shell(tmp_path: Path) -
     assert (tmp_path / "webview").is_dir()
 
 
-def test_desktop_launch_url_uses_frontend_build_fingerprint() -> None:
-    expected_fingerprint = (desktop.FRONTEND_ROOT / "index.html").stat().st_mtime_ns
+def test_desktop_launch_url_uses_frontend_build_fingerprint(tmp_path: Path) -> None:
+    index_path = tmp_path / "index.html"
+    index_path.write_text("<!doctype html>", encoding="utf-8")
+    expected_fingerprint = index_path.stat().st_mtime_ns
 
-    assert desktop.desktop_launch_url() == f"{desktop.APP_URL}?build={expected_fingerprint}"
+    assert versioned_app_url("http://127.0.0.1:47653/", index_path) == f"http://127.0.0.1:47653/?build={expected_fingerprint}"
 
 
 def test_desktop_index_disables_cache() -> None:
-    response = desktop.desktop_index()
-
-    assert response.headers["cache-control"] == "no-store, max-age=0"
-    assert response.headers["pragma"] == "no-cache"
-    assert response.headers["expires"] == "0"
+    assert DESKTOP_INDEX_HEADERS["Cache-Control"] == "no-store, max-age=0"
+    assert DESKTOP_INDEX_HEADERS["Pragma"] == "no-cache"
+    assert DESKTOP_INDEX_HEADERS["Expires"] == "0"
