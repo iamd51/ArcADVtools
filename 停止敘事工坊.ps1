@@ -19,7 +19,7 @@ function Stop-RecordedProcessTree([int]$rootId) {
     }
 }
 
-foreach ($processId in @($record.api, $record.web)) {
+foreach ($processId in @($record.desktop, $record.api, $record.web)) {
     if ($processId) {
         Stop-RecordedProcessTree -rootId $processId
     }

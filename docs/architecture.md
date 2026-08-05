@@ -12,7 +12,7 @@
 - `projects/`：預設的新專案位置；使用者也能指定其他磁碟或資料夾，每個專案都有獨立 SQLite、素材、附件與輸出。
 - `.storyplanner-projects.json`：外部專案登錄表，只保存專案 ID 與絕對路徑，不複製專案內容；專案內部資源仍一律使用相對路徑。
 - `templates/`：使用者保存的自訂故事骨架 JSON；與任何單一專案資料庫分離。
-- `backend/desktop.py`：安裝版 production 入口；在 `127.0.0.1:47653` 同時提供 API 與建置後前端，並以 Windows 系統匣管理開啟與結束。
+- `backend/desktop.py`：安裝版 production 入口；在 `127.0.0.1:47653` 同時提供 API 與建置後前端，再由 Windows WebView2 原生視窗承載介面。視窗保留標準最小化、最大化、縮放與調整大小能力，關閉最後一個視窗時同步結束本機服務。
 - `packaging/`：PyInstaller、Inno Setup、程式圖示與可重現的可攜版／安裝版煙霧測試。
 - 前端透過 `/api` 存取後端；Vite 開發伺服器代理到 `127.0.0.1:8000`。
 - production 前端將 React、React Flow、Tiptap／ProseMirror、圖示與其他供應商套件拆成可長期快取的獨立 chunk；素材選擇器以動態 import 延遲到實際開啟時載入。

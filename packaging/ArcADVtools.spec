@@ -20,7 +20,7 @@ datas = [
     (str(root / "backend" / "migrations"), "backend/migrations"),
     (str(root / "backend" / "alembic.ini"), "backend"),
 ] + sample_datas
-hiddenimports = collect_submodules("uvicorn") + collect_submodules("pystray")
+hiddenimports = collect_submodules("uvicorn") + collect_submodules("webview")
 
 a = Analysis(
     [str(root / "backend" / "desktop.py")],
@@ -31,7 +31,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest"],
+    excludes=["pytest", "cefpython3", "gi", "kivy", "PyQt5", "PyQt6", "PySide2", "PySide6"],
     noarchive=False,
     optimize=0,
 )

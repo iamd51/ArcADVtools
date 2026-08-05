@@ -1,10 +1,6 @@
 ﻿$ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $processFile = Join-Path $projectRoot '.storyplanner-processes.json'
-$apiLog = Join-Path $projectRoot 'api.log'
-$apiErrorLog = Join-Path $projectRoot 'api-error.log'
-$webLog = Join-Path $projectRoot 'web.log'
-$webErrorLog = Join-Path $projectRoot 'web-error.log'
 $launcherErrorLog = Join-Path $projectRoot 'launcher-error.log'
 
 trap {
@@ -18,58 +14,57 @@ trap {
 
 Set-Location -LiteralPath $projectRoot
 
-if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'node_modules'))) {
-    npm install
-}
 if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'frontend\node_modules'))) {
-    npm --prefix frontend install
+    & npm.cmd --prefix frontend install
+    if ($LASTEXITCODE -ne 0) { throw '前端套件安裝失敗。' }
 }
 
-python -c "import fastapi, sqlalchemy, alembic, PIL, openpyxl, playwright" 2>$null
+$pythonCommand = Get-Command python.exe -ErrorAction Stop
+$python = $pythonCommand.Source
+& $python -c "import fastapi, sqlalchemy, alembic, PIL, openpyxl, playwright, webview" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    python -m pip install -r backend\requirements.txt
+    & $python -m pip install -r backend\requirements.txt
+    if ($LASTEXITCODE -ne 0) { throw 'Python 套件安裝失敗。' }
 }
 
-$apiReady = $false
-try {
-    $apiReady = (Invoke-RestMethod 'http://127.0.0.1:8000/api/health' -TimeoutSec 1).status -eq 'ok'
-} catch {}
-
-$apiProcess = $null
-if (-not $apiReady) {
-    $apiProcess = Start-Process -FilePath 'python' -ArgumentList '-m','uvicorn','backend.app.main:app','--host','127.0.0.1','--port','8000' -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput $apiLog -RedirectStandardError $apiErrorLog
+$frontendIndex = Join-Path $projectRoot 'frontend\dist\index.html'
+$needsBuild = -not (Test-Path -LiteralPath $frontendIndex)
+if (-not $needsBuild) {
+    $latestInput = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'frontend\src') -Recurse -File |
+        Sort-Object LastWriteTimeUtc -Descending |
+        Select-Object -First 1
+    if ($latestInput -and $latestInput.LastWriteTimeUtc -gt (Get-Item -LiteralPath $frontendIndex).LastWriteTimeUtc) {
+        $needsBuild = $true
+    }
+}
+if ($needsBuild) {
+    & npm.cmd --prefix frontend run build
+    if ($LASTEXITCODE -ne 0) { throw '前端 production build 失敗。' }
 }
 
-$webReady = $false
-try {
-    $webReady = (Invoke-WebRequest 'http://127.0.0.1:5173/' -UseBasicParsing -TimeoutSec 1).StatusCode -eq 200
-} catch {}
+$pythonw = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
+if (-not (Test-Path -LiteralPath $pythonw)) { $pythonw = $python }
+$desktopProcess = Start-Process -FilePath $pythonw -ArgumentList '-m','backend.desktop' -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru
 
-$webProcess = $null
-if (-not $webReady) {
-    $webProcess = Start-Process -FilePath 'npm.cmd' -ArgumentList '--prefix','frontend','run','dev','--','--host','127.0.0.1' -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput $webLog -RedirectStandardError $webErrorLog
-}
-
-for ($attempt = 0; $attempt -lt 40; $attempt++) {
+$ready = $false
+for ($attempt = 0; $attempt -lt 100; $attempt++) {
+    if ($desktopProcess.HasExited) {
+        $crashLog = Join-Path $env:LOCALAPPDATA 'ArcADVtools\logs\desktop-crash.log'
+        throw "敘事工坊桌面視窗提早結束。請查看 $crashLog"
+    }
     try {
-        $apiReady = (Invoke-RestMethod 'http://127.0.0.1:8000/api/health' -TimeoutSec 1).status -eq 'ok'
-        $webReady = (Invoke-WebRequest 'http://127.0.0.1:5173/' -UseBasicParsing -TimeoutSec 1).StatusCode -eq 200
-        if ($apiReady -and $webReady) { break }
+        $ready = (Invoke-RestMethod 'http://127.0.0.1:47653/api/health' -TimeoutSec 1).status -eq 'ok'
+        if ($ready) { break }
     } catch {}
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 150
 }
 
-if (-not ($apiReady -and $webReady)) {
-    throw '敘事工坊未能完整啟動，請查看 api-error.log 與 web-error.log。'
-}
+if (-not $ready) { throw '敘事工坊桌面服務啟動逾時。' }
 
 @{
-    api = if ($apiProcess) { $apiProcess.Id } else { $null }
-    web = if ($webProcess) { $webProcess.Id } else { $null }
+    desktop = $desktopProcess.Id
     started_at = (Get-Date).ToString('o')
 } | ConvertTo-Json | Set-Content -LiteralPath $processFile -Encoding UTF8
 
-Start-Process 'http://127.0.0.1:5173/'
-Write-Host '敘事工坊已啟動：http://127.0.0.1:5173/' -ForegroundColor Green
-Write-Host '需要關閉服務時，請雙擊「停止敘事工坊.bat」。'
+Write-Host '敘事工坊桌面視窗已啟動。' -ForegroundColor Green
 Start-Sleep -Seconds 2

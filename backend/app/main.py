@@ -166,6 +166,42 @@ def register_project_directory(path_value: str) -> tuple[Path, dict[str, Any]]:
     return path, manifest
 
 
+WINDOWS_FOLDER_DIALOG_SCRIPT = """
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = $env:ARCADV_DIALOG_DESCRIPTION
+$dialog.ShowNewFolderButton = $true
+if (Test-Path -LiteralPath $env:ARCADV_INITIAL_PATH) { $dialog.SelectedPath = $env:ARCADV_INITIAL_PATH }
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($env:ARCADV_DIALOG_RESULT, $dialog.SelectedPath, $utf8)
+}
+"""
+
+
+def run_windows_folder_dialog(description: str, start_path: Path) -> str | None:
+    result_handle = tempfile.NamedTemporaryFile(prefix="arcadv-folder-", suffix=".txt", delete=False)
+    result_path = Path(result_handle.name)
+    result_handle.close()
+    environment = os.environ.copy()
+    environment["ARCADV_DIALOG_DESCRIPTION"] = description
+    environment["ARCADV_INITIAL_PATH"] = str(start_path.resolve())
+    environment["ARCADV_DIALOG_RESULT"] = str(result_path)
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-STA", "-Command", WINDOWS_FOLDER_DIALOG_SCRIPT],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=environment,
+            creationflags=creation_flags, timeout=900, check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "無法開啟資料夾選擇器")
+        selected = result_path.read_text(encoding="utf-8-sig").strip()
+        return selected or None
+    finally:
+        result_path.unlink(missing_ok=True)
+
+
 def choose_project_folder(mode: str, initial_path: str = "") -> str | None:
     if os.name != "nt":
         raise RuntimeError("原生資料夾選擇器目前僅支援 Windows；仍可直接貼上完整路徑")
@@ -173,27 +209,7 @@ def choose_project_folder(mode: str, initial_path: str = "") -> str | None:
     start_path = Path(initial_path).expanduser() if initial_path.strip() else (PROJECTS_ROOT if mode == "create" else ROOT)
     if not start_path.is_dir():
         start_path = start_path.parent if start_path.parent.is_dir() else ROOT
-    script = """
-Add-Type -AssemblyName System.Windows.Forms
-$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-$dialog.Description = $env:ARCADV_DIALOG_DESCRIPTION
-$dialog.ShowNewFolderButton = $true
-if (Test-Path -LiteralPath $env:ARCADV_INITIAL_PATH) { $dialog.SelectedPath = $env:ARCADV_INITIAL_PATH }
-if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($dialog.SelectedPath) }
-"""
-    environment = os.environ.copy()
-    environment["ARCADV_DIALOG_DESCRIPTION"] = description
-    environment["ARCADV_INITIAL_PATH"] = str(start_path.resolve())
-    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-STA", "-Command", script],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", env=environment,
-        creationflags=creation_flags, timeout=900, check=False,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or "無法開啟資料夾選擇器")
-    selected = result.stdout.strip()
-    return selected or None
+    return run_windows_folder_dialog(description, start_path)
 
 
 def active_path_from_state() -> Path:
