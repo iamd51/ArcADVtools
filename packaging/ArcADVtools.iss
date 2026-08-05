@@ -26,6 +26,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 [Tasks]
 Name: "desktopicon"; Description: "建立桌面捷徑"; GroupDescription: "其他捷徑："; Flags: unchecked
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal\frontend\dist\app-static"
+
 [Files]
 Source: "release\ArcADVtools\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

@@ -12,6 +12,11 @@ from pathlib import Path
 
 APP_PORT = 47653
 APP_URL = f"http://127.0.0.1:{APP_PORT}/"
+INDEX_HEADERS = {
+    "Cache-Control": "no-store, max-age=0",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
 BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])).resolve()
 DEFAULT_DATA_ROOT = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "ArcADVtools"
 DATA_ROOT = Path(os.environ.get("ARCADV_DATA_ROOT", str(DEFAULT_DATA_ROOT))).expanduser().resolve()
@@ -40,7 +45,7 @@ app.mount("/app-static", StaticFiles(directory=STATIC_ROOT), name="desktop-front
 
 @app.get("/", include_in_schema=False)
 def desktop_index() -> FileResponse:
-    return FileResponse(FRONTEND_ROOT / "index.html")
+    return FileResponse(FRONTEND_ROOT / "index.html", headers=INDEX_HEADERS)
 
 
 @app.get("/{route:path}", include_in_schema=False)
@@ -50,7 +55,12 @@ def desktop_frontend(route: str) -> FileResponse:
     candidate = (FRONTEND_ROOT / route).resolve()
     if FRONTEND_ROOT.resolve() in candidate.parents and candidate.is_file():
         return FileResponse(candidate)
-    return FileResponse(FRONTEND_ROOT / "index.html")
+    return FileResponse(FRONTEND_ROOT / "index.html", headers=INDEX_HEADERS)
+
+
+def desktop_launch_url() -> str:
+    build_fingerprint = (FRONTEND_ROOT / "index.html").stat().st_mtime_ns
+    return f"{APP_URL}?build={build_fingerprint}"
 
 
 def server_is_running() -> bool:
@@ -92,7 +102,7 @@ def main() -> None:
         return
 
     try:
-        start_desktop_window(APP_URL, DATA_ROOT)
+        start_desktop_window(desktop_launch_url(), DATA_ROOT)
     finally:
         if server is not None:
             server.should_exit = True

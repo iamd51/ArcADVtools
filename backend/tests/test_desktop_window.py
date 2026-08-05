@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from backend import desktop
 from backend.desktop_window import WINDOW_MIN_SIZE, start_desktop_window
 
 
@@ -35,3 +36,17 @@ def test_desktop_window_uses_resizable_zoomable_webview2_shell(tmp_path: Path) -
     }
     assert webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] is True
     assert (tmp_path / "webview").is_dir()
+
+
+def test_desktop_launch_url_uses_frontend_build_fingerprint() -> None:
+    expected_fingerprint = (desktop.FRONTEND_ROOT / "index.html").stat().st_mtime_ns
+
+    assert desktop.desktop_launch_url() == f"{desktop.APP_URL}?build={expected_fingerprint}"
+
+
+def test_desktop_index_disables_cache() -> None:
+    response = desktop.desktop_index()
+
+    assert response.headers["cache-control"] == "no-store, max-age=0"
+    assert response.headers["pragma"] == "no-cache"
+    assert response.headers["expires"] == "0"

@@ -22,3 +22,10 @@ def test_start_launcher_opens_the_desktop_shell_instead_of_a_browser() -> None:
     assert "'-m','backend.desktop'" in content
     assert "pythonw.exe" in content
     assert "Start-Process 'http" not in content
+
+
+def test_installer_removes_stale_frontend_assets_before_overwriting() -> None:
+    content = (PROJECT_ROOT / "packaging" / "ArcADVtools.iss").read_text(encoding="utf-8-sig")
+
+    assert "[InstallDelete]" in content
+    assert 'Name: "{app}\\_internal\\frontend\\dist\\app-static"' in content
