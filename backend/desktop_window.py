@@ -8,6 +8,15 @@ WINDOW_TITLE = "敘事工坊"
 WINDOW_WIDTH = 1440
 WINDOW_HEIGHT = 900
 WINDOW_MIN_SIZE = (1024, 680)
+DESKTOP_INDEX_HEADERS = {
+    "Cache-Control": "no-store, max-age=0",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
+
+
+def versioned_app_url(base_url: str, index_path: Path) -> str:
+    return f"{base_url}?build={index_path.stat().st_mtime_ns}"
 
 
 def start_desktop_window(url: str, data_root: Path, webview_module: ModuleType | None = None) -> None:
