@@ -4,7 +4,7 @@ import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import ImageExtension from '@tiptap/extension-image'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
-import { Bold, Check, Columns3, Image as ImageIcon, Italic, Link as LinkIcon, Link2Off, List, ListOrdered, Plus, RefreshCw, Rows3, ScanLine, SlidersHorizontal, Table2, Trash2, Underline, Undo2, Redo2, X } from 'lucide-react'
+import { Bold, Check, ChevronDown, ChevronUp, Columns3, Image as ImageIcon, Italic, Link as LinkIcon, Link2Off, List, ListOrdered, Plus, RefreshCw, Rows3, ScanLine, SlidersHorizontal, Table2, Trash2, Underline, Undo2, Redo2, X } from 'lucide-react'
 import { fetchAssets, fetchDocument, fetchScripts, importAsset, removeAsset, replaceAsset, saveDocument, saveScripts, useAsset } from '../api'
 import { useStoryStore } from '../store'
 import type { AssetRecord, ScriptBlock } from '../types'
@@ -36,6 +36,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const [tablePanelOpen, setTablePanelOpen] = useState(false)
   const [expandedScriptId, setExpandedScriptId] = useState<string | null>(null)
   const [contentRefreshKey, setContentRefreshKey] = useState(0)
+  const [collapsed, setCollapsed] = useState(false)
   const documentTimer = useRef<ReturnType<typeof setTimeout>>()
   const scriptTimer = useRef<ReturnType<typeof setTimeout>>()
   const documentSnapshot = useRef<{ nodeId: string; json: Record<string, unknown>; text: string } | null>(null)
@@ -235,7 +236,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   if (!node) return <section className="bottom-editor empty-bottom">選取節點後即可撰寫劇情與開發腳本。</section>
 
   return (
-    <section className={'bottom-editor ' + (mode === 'page' ? 'node-page-editor' : '')}>
+    <section className={`bottom-editor ${mode === 'page' ? 'node-page-editor' : ''} ${collapsed ? 'is-collapsed' : ''}`}>
       <div className="editor-tabs">
         <button className={activeTab === 'design' ? 'active' : ''} onClick={() => setActiveTab('design')}>劇情設計</button>
         <button className={activeTab === 'body' ? 'active' : ''} onClick={() => setActiveTab('body')}>劇情正文</button>
@@ -244,6 +245,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
         <button className={activeTab === 'assets' ? 'active' : ''} onClick={() => setActiveTab('assets')}>素材</button>
         <button className={activeTab === 'history' ? 'active' : ''} onClick={() => void forceSave().then(() => setActiveTab('history'))}>版本紀錄</button>
         <span className="editor-context">{node.readable_id}　{node.title}</span>
+        {mode === 'panel' && <button className="editor-collapse-button" type="button" aria-expanded={!collapsed} aria-label={collapsed ? '展開底部編輯區' : '收合底部編輯區'} title={collapsed ? '展開底部編輯區' : '收合底部編輯區'} onClick={() => setCollapsed((value) => !value)}>{collapsed ? <ChevronUp size={17} /> : <ChevronDown size={17} />}</button>}
       </div>
       {activeTab === 'design' && (
         <div className="design-grid">

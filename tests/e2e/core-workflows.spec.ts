@@ -9,6 +9,37 @@ function collectPageErrors(page: Page) {
   return errors
 }
 
+test('bottom editor collapses to give the story canvas more room and restores', async ({ page }) => {
+  const pageErrors = collectPageErrors(page)
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+
+  const canvas = page.locator('.canvas-shell')
+  const editor = page.locator('.bottom-editor')
+  const collapseButton = page.getByRole('button', { name: '收合底部編輯區', exact: true })
+  const expandedCanvasBox = await canvas.boundingBox()
+  const expandedEditorBox = await editor.boundingBox()
+  expect(expandedCanvasBox).not.toBeNull()
+  expect(expandedEditorBox).not.toBeNull()
+
+  await collapseButton.click()
+  const expandButton = page.getByRole('button', { name: '展開底部編輯區', exact: true })
+  await expect(expandButton).toHaveAttribute('aria-expanded', 'false')
+  await expect(editor).toHaveClass(/is-collapsed/)
+  await expect.poll(async () => (await editor.boundingBox())?.height).toBe(43)
+
+  const collapsedCanvasBox = await canvas.boundingBox()
+  expect(collapsedCanvasBox).not.toBeNull()
+  expect(collapsedCanvasBox!.height - expandedCanvasBox!.height).toBeGreaterThan(250)
+
+  await expandButton.click()
+  await expect(collapseButton).toHaveAttribute('aria-expanded', 'true')
+  await expect(editor).not.toHaveClass(/is-collapsed/)
+  await expect.poll(async () => Math.round((await editor.boundingBox())?.height ?? 0)).toBe(Math.round(expandedEditorBox!.height))
+  expect(pageErrors).toEqual([])
+})
+
 test('switching nodes flushes the full-page document and preserves the canvas viewport', async ({ page, request }) => {
   const pageErrors = collectPageErrors(page)
   const documentText = `E2E 快速切換儲存驗證 ${Date.now()}`
