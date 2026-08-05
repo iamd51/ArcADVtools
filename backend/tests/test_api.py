@@ -655,6 +655,25 @@ def test_create_project_at_custom_location_and_reopen_after_move(tmp_path, monke
     assert client.post("/api/projects/project-yumachi/open").status_code == 200
 
 
+def test_windows_folder_dialog_preserves_unicode_path(tmp_path, monkeypatch):
+    expected = tmp_path / "遊戲專案" / "夏風（暫訂）"
+
+    class DialogResult:
+        returncode = 0
+        stderr = ""
+
+    def fake_run(*args, **kwargs):
+        result_path = Path(kwargs["env"]["ARCADV_DIALOG_RESULT"])
+        result_path.write_text(str(expected), encoding="utf-8")
+        return DialogResult()
+
+    monkeypatch.setattr(main_module.subprocess, "run", fake_run)
+    selected = main_module.run_windows_folder_dialog("選擇資料夾", tmp_path)
+    assert selected == str(expected)
+    assert "WriteAllText" in main_module.WINDOWS_FOLDER_DIALOG_SCRIPT
+    assert "Console]::Write" not in main_module.WINDOWS_FOLDER_DIALOG_SCRIPT
+
+
 def test_register_project_rejects_invalid_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(main_module, "PROJECT_REGISTRY_FILE", tmp_path / "project-registry.json")
     invalid = tmp_path / "不是專案.storyproject"

@@ -15,3 +15,10 @@ def test_start_launcher_keeps_the_window_open_on_failure() -> None:
     content = (PROJECT_ROOT / "啟動敘事工坊.bat").read_text(encoding="utf-8")
     assert "launcher-error.log" in content
     assert "pause" in content.lower()
+
+
+def test_start_launcher_opens_the_desktop_shell_instead_of_a_browser() -> None:
+    content = (PROJECT_ROOT / "啟動敘事工坊.ps1").read_text(encoding="utf-8-sig")
+    assert "'-m','backend.desktop'" in content
+    assert "pythonw.exe" in content
+    assert "Start-Process 'http" not in content
