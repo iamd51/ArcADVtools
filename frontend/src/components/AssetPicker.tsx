@@ -47,7 +47,7 @@ export function AssetPicker({ open, title, confirmLabel, onClose, onSelect, onUp
         <div className="asset-picker-grid">
           {loading && <div className="asset-picker-empty"><LoaderCircle className="spin" size={22} />載入素材庫…</div>}
           {!loading && !visible.length && <div className="asset-picker-empty"><ImagePlus size={24} />找不到可用圖片</div>}
-          {!loading && visible.map((asset) => <button key={asset.id} className={selectedId === asset.id ? 'selected' : ''} onClick={() => setSelectedId(asset.id)}><span className="asset-picker-image"><img src={asset.thumbnail_url} alt={asset.name} />{selectedId === asset.id && <i><Check size={14} /></i>}</span><strong>{asset.name}</strong><small>{asset.width} × {asset.height} · {asset.usages.length} 個引用{asset.annotation_count > 0 ? ` · ${asset.annotation_count} 標註` : ''}</small></button>)}
+          {!loading && visible.map((asset) => <button key={asset.id} className={selectedId === asset.id ? 'selected' : ''} onClick={() => setSelectedId(asset.id)}><span className="asset-picker-image"><img src={asset.thumbnail_url} alt={asset.name} loading="lazy" decoding="async" />{selectedId === asset.id && <i><Check size={14} /></i>}</span><strong>{asset.name}</strong><small>{asset.width} × {asset.height} · {asset.usages.length} 個引用{asset.annotation_count > 0 ? ` · ${asset.annotation_count} 標註` : ''}</small></button>)}
         </div>
         <footer><span>{selected ? `已選擇：${selected.name}` : '尚未選擇素材'}</span><button onClick={onClose}>取消</button><button className="primary" disabled={!selected || busy} onClick={() => void choose()}>{busy ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />}{confirmLabel}</button></footer>
       </section>

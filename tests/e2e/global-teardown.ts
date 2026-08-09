@@ -8,8 +8,9 @@ export default async function globalTeardown() {
 
   const repositoryRoot = path.resolve(__dirname, '../..')
   const dataRoot = path.resolve(configuredRoot)
-  const safeTarget = path.dirname(dataRoot) === repositoryRoot && path.basename(dataRoot).startsWith('.e2e-data-')
-  if (!safeTarget) throw new Error(`Refusing to remove unexpected E2E data path: ${dataRoot}`)
+  const safePrefixes = ['.e2e-data-', '.performance-data-']
+  const safeTarget = path.dirname(dataRoot) === repositoryRoot && safePrefixes.some((prefix) => path.basename(dataRoot).startsWith(prefix))
+  if (!safeTarget) throw new Error(`Refusing to remove unexpected test data path: ${dataRoot}`)
 
   try {
     await rm(dataRoot, { recursive: true, force: true })

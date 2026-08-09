@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 from alembic import command
 from openpyxl import load_workbook
+from sqlalchemy import event
 
 from backend.app import main as main_module
 from backend.app.main import PROJECTS_ROOT, RESTORED_PROJECTS, app
@@ -262,6 +263,24 @@ def test_node_duplicate_copies_content_scripts_and_asset_usages():
     inn = next(asset for asset in client.get("/api/projects/project-yumachi/assets").json() if asset["id"] == "asset-seed-inn")
     assert any(item["entity_id"] == duplicate_id for item in inn["usages"])
     assert client.delete(f"/api/nodes/{duplicate_id}").status_code == 200
+
+
+def test_asset_listing_uses_a_bounded_number_of_queries():
+    select_statements: list[str] = []
+
+    def record_select(_, __, statement, ___, ____, _____):
+        if statement.lstrip().upper().startswith("SELECT"):
+            select_statements.append(statement)
+
+    event.listen(main_module.engine, "before_cursor_execute", record_select)
+    try:
+        response = client.get("/api/projects/project-yumachi/assets")
+    finally:
+        event.remove(main_module.engine, "before_cursor_execute", record_select)
+
+    assert response.status_code == 200
+    assert len(response.json()) >= 3
+    assert len(select_statements) <= 3
 
 
 def test_document_round_trip():

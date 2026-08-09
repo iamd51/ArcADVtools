@@ -1487,9 +1487,17 @@ def put_asset_annotations(asset_id: str, payload: dict[str, Any]) -> dict[str, A
 def list_assets(project_id: str) -> list[dict[str, Any]]:
     with SessionLocal() as session:
         nodes = {node.id: node for node in session.scalars(select(StoryNode).join(Chapter).where(Chapter.project_id == project_id))}
+        assets = list(session.scalars(select(Asset).where(Asset.project_id == project_id).order_by(Asset.name)))
+        asset_ids = [asset.id for asset in assets]
+        usages_by_asset: dict[str, list[AssetUsage]] = {asset_id: [] for asset_id in asset_ids}
+        if asset_ids:
+            usages = session.scalars(
+                select(AssetUsage).where(AssetUsage.asset_id.in_(asset_ids)).order_by(AssetUsage.asset_id, AssetUsage.id)
+            )
+            for usage in usages:
+                usages_by_asset[usage.asset_id].append(usage)
         result: list[dict[str, Any]] = []
-        for asset in session.scalars(select(Asset).where(Asset.project_id == project_id).order_by(Asset.name)):
-            usages = list(session.scalars(select(AssetUsage).where(AssetUsage.asset_id == asset.id)))
+        for asset in assets:
             result.append({
                 "id": asset.id,
                 "name": asset.name,
@@ -1504,7 +1512,7 @@ def list_assets(project_id: str) -> list[dict[str, Any]]:
                     "entity_id": usage.entity_id,
                     "usage_role": usage.usage_role,
                     "label": f"{nodes[usage.entity_id].readable_id} {nodes[usage.entity_id].title}" if usage.entity_id in nodes else usage.entity_id,
-                } for usage in usages],
+                } for usage in usages_by_asset[asset.id]],
             })
         return result
 

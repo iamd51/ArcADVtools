@@ -10,6 +10,7 @@
     "test": "python -m pytest backend/tests && npm --prefix frontend run build",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
+    "test:performance": "playwright test --config playwright.performance.config.ts",
     "test:ci": "npm test && npm run test:e2e"
   },
   "devDependencies": {

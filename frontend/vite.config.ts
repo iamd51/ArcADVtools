@@ -24,6 +24,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://127.0.0.1:8000',
       '/project-assets': 'http://127.0.0.1:8000',
+      '/project-thumbnails': 'http://127.0.0.1:8000',
     },
   },
 })

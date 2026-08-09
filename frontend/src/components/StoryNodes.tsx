@@ -4,6 +4,10 @@ import type { StoryNodeViewData } from '../types'
 
 type StoryFlowNode = Node<StoryNodeViewData>
 
+function canvasCoverUrl(url: string) {
+  return url.startsWith('/project-assets/') ? url.replace('/project-assets/', '/project-thumbnails/') : url
+}
+
 function KindIcon({ type, size = 13 }: { type: StoryNodeViewData['node_type']; size?: number }) {
   if (type === 'choice') return <GitBranch size={size} />
   if (type === 'condition') return <Diamond size={size} />
@@ -31,7 +35,7 @@ export function SceneNode({ data, selected }: NodeProps<StoryFlowNode>) {
     <div className={`story-node scene-node type-${data.node_type} density-${data.view_density ?? 'rich'} status-${data.status} ${selected ? 'is-selected' : ''}`}>
       <Handle type="target" position={Position.Left} />
       <NodeHeader data={data} />
-      {data.cover_url && <img className="node-cover" src={data.cover_url} alt="" />}
+      {data.cover_url && <img className="node-cover" src={canvasCoverUrl(data.cover_url)} alt="" loading="lazy" decoding="async" />}
       <p>{data.summary}</p>
       <div className="node-footer"><span>{data.status === 'final' ? '已定稿' : data.status === 'review' ? '待確認' : '進行中'}</span><Link2 size={13} /></div>
       <Handle type="source" position={Position.Right} />
