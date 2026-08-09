@@ -311,7 +311,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
       {activeTab === 'assets' && <div className="asset-library-grid">
         {(assets.length ? assets : coverAssets.map((item) => ({ id: item.id, name: item.title, url: String(item.cover_url), thumbnail_url: String(item.cover_url), kind: 'scene', width: 0, height: 0, status: item.status, annotation_count: 0, usages: [{ entity_id: item.id, usage_role: 'cover', label: `${item.readable_id} ${item.title}` }] }))).map((asset) => (
           <figure key={asset.id}>
-            <img src={asset.thumbnail_url} alt={asset.name} />
+            <img src={asset.thumbnail_url} alt={asset.name} loading="lazy" decoding="async" />
             <figcaption><strong>{asset.name}</strong><span>{asset.usages.length ? asset.usages.map((usage) => usage.label).join('、') : '尚未引用'}</span><button className="annotate-asset" onClick={() => setAnnotatingAssetId(asset.id)}><ScanLine size={12} />圖片標註{asset.annotation_count > 0 && <i>{asset.annotation_count}</i>}</button><label className="replace-asset"><RefreshCw size={12} />{replacingAsset === asset.id ? '替換中…' : '替換所有引用'}<input hidden type="file" accept="image/*" disabled={replacingAsset === asset.id} onChange={(event) => void updateAssetFile(asset, event.target.files?.[0])} /></label>{!asset.usages.length && <button className="delete-unused-asset" onClick={() => void deleteUnusedAsset(asset)}><Trash2 size={12} />刪除未使用素材</button>}</figcaption>
           </figure>
         ))}
