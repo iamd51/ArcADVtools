@@ -6,6 +6,7 @@ import ImageExtension from '@tiptap/extension-image'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { Bold, Check, ChevronDown, ChevronUp, Columns3, Image as ImageIcon, Italic, Link as LinkIcon, Link2Off, List, ListOrdered, Plus, RefreshCw, Rows3, ScanLine, SlidersHorizontal, Table2, Trash2, Underline, Undo2, Redo2, X } from 'lucide-react'
 import { fetchAssets, fetchDocument, fetchScripts, importAsset, removeAsset, replaceAsset, saveDocument, saveScripts, useAsset } from '../api'
+import { storeDocumentRecoveryDraft, storeScriptRecoveryDraft } from '../recoveryDrafts'
 import { useStoryStore } from '../store'
 import type { AssetRecord, ScriptBlock } from '../types'
 import { VariableEffectsEditor } from './VariableEffectsEditor'
@@ -25,6 +26,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const revisionTargetId = useStoryStore((state) => state.revisionTargetId)
   const [activeTab, setActiveTab] = useState<Tab>('body')
   const [scripts, setScripts] = useState<ScriptBlock[]>([])
+  const [contentSaveState, setContentSaveState] = useState<'saved' | 'saving' | 'recovery' | 'error'>('saved')
   const [wordCount, setWordCount] = useState(0)
   const [loading, setLoading] = useState(false)
   const [assets, setAssets] = useState<AssetRecord[]>([])
@@ -39,10 +41,13 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const [collapsed, setCollapsed] = useState(false)
   const documentTimer = useRef<ReturnType<typeof setTimeout>>()
   const scriptTimer = useRef<ReturnType<typeof setTimeout>>()
-  const documentSnapshot = useRef<{ nodeId: string; json: Record<string, unknown>; text: string } | null>(null)
-  const scriptSnapshot = useRef<{ nodeId: string; blocks: ScriptBlock[] } | null>(null)
+  const documentSnapshot = useRef<{ nodeId: string; json: Record<string, unknown>; text: string; recoveryStored: boolean } | null>(null)
+  const scriptSnapshot = useRef<{ nodeId: string; blocks: ScriptBlock[]; recoveryStored: boolean } | null>(null)
+  const hydratingEditor = useRef(false)
   const selectedNodeIdRef = useRef(selectedNodeId)
+  const projectIdRef = useRef(graph?.project.id)
   selectedNodeIdRef.current = selectedNodeId
+  projectIdRef.current = graph?.project.id
   const node = graph?.nodes.find((item) => item.id === selectedNodeId)
 
   useEffect(() => {
@@ -54,7 +59,10 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     documentTimer.current = undefined
     const snapshot = documentSnapshot.current
     documentSnapshot.current = null
-    if (snapshot) await saveDocument(snapshot.nodeId, snapshot.json, snapshot.text)
+    if (snapshot) {
+      try { await saveDocument(snapshot.nodeId, snapshot.json, snapshot.text); setContentSaveState('saved') }
+      catch { setContentSaveState(snapshot.recoveryStored ? 'recovery' : 'error') }
+    }
   }
 
   const flushScripts = async () => {
@@ -62,7 +70,10 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     scriptTimer.current = undefined
     const snapshot = scriptSnapshot.current
     scriptSnapshot.current = null
-    if (snapshot) await saveScripts(snapshot.nodeId, snapshot.blocks)
+    if (snapshot) {
+      try { await saveScripts(snapshot.nodeId, snapshot.blocks); setContentSaveState('saved') }
+      catch { setContentSaveState(snapshot.recoveryStored ? 'recovery' : 'error') }
+    }
   }
 
   const editor = useEditor({
@@ -81,9 +92,13 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
       const text = activeEditor.getText()
       setWordCount(text.replace(/\s/g, '').length)
       const activeNodeId = selectedNodeIdRef.current
-      if (!activeNodeId) return
+      const projectId = projectIdRef.current
+      if (!activeNodeId || !projectId || hydratingEditor.current) return
       if (documentTimer.current) clearTimeout(documentTimer.current)
-      documentSnapshot.current = { nodeId: activeNodeId, json: activeEditor.getJSON() as Record<string, unknown>, text }
+      const json = activeEditor.getJSON() as Record<string, unknown>
+      const recoveryStored = storeDocumentRecoveryDraft(projectId, activeNodeId, json, text)
+      setContentSaveState('saving')
+      documentSnapshot.current = { nodeId: activeNodeId, json, text, recoveryStored }
       documentTimer.current = setTimeout(() => void flushDocument(), 700)
     },
   })
@@ -95,7 +110,14 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     documentTimer.current = undefined
     documentSnapshot.current = null
     const text = editor.getText()
-    await saveDocument(activeNodeId, editor.getJSON() as Record<string, unknown>, text)
+    const recoveryStored = projectIdRef.current ? storeDocumentRecoveryDraft(projectIdRef.current, activeNodeId, editor.getJSON() as Record<string, unknown>, text) : false
+    try {
+      await saveDocument(activeNodeId, editor.getJSON() as Record<string, unknown>, text)
+      setContentSaveState('saved')
+    } catch (reason) {
+      setContentSaveState(recoveryStored ? 'recovery' : 'error')
+      throw reason
+    }
   }
 
   useEffect(() => {
@@ -106,10 +128,13 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     setLoading(true)
     Promise.all([fetchDocument(selectedNodeId), fetchScripts(selectedNodeId)]).then(([document, blocks]) => {
       if (!current) return
-      editor.commands.setContent(document.tiptap_json)
+      hydratingEditor.current = true
+      try { editor.commands.setContent(document.tiptap_json, { emitUpdate: false }) }
+      finally { hydratingEditor.current = false }
       setWordCount(document.plain_text.replace(/\s/g, '').length)
       setScripts(blocks)
       scriptSnapshot.current = null
+      setContentSaveState('saved')
       setLoading(false)
     })
     return () => {
@@ -136,9 +161,11 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const updateScript = (id: string, key: keyof ScriptBlock, value: string) => {
     const next = scripts.map((block) => block.id === id ? { ...block, [key]: value } : block)
     setScripts(next)
-    if (!selectedNodeId) return
+    if (!selectedNodeId || !graph?.project.id) return
+    const recoveryStored = storeScriptRecoveryDraft(graph.project.id, selectedNodeId, next)
+    setContentSaveState('saving')
     if (scriptTimer.current) clearTimeout(scriptTimer.current)
-    scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next }
+    scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next, recoveryStored }
     scriptTimer.current = setTimeout(() => void flushScripts(), 650)
   }
 
@@ -149,7 +176,9 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
       block_type: 'TALK', speaker: '', text: '', expression: '', command: '', background: '', sound: '', notes: '',
     }]
     setScripts(next)
-    scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next }
+    const recoveryStored = graph?.project.id ? storeScriptRecoveryDraft(graph.project.id, selectedNodeId, next) : false
+    setContentSaveState('saving')
+    scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next, recoveryStored }
     void flushScripts()
   }
 
@@ -157,8 +186,10 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     if (!selectedNodeId || !confirm('確定刪除這一行開發腳本？')) return
     const next = scripts.filter((block) => block.id !== id).map((block, index) => ({ ...block, sort_order: index + 1 }))
     setScripts(next)
+    const recoveryStored = graph?.project.id ? storeScriptRecoveryDraft(graph.project.id, selectedNodeId, next) : false
+    setContentSaveState('saving')
     setExpandedScriptId(null)
-    scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next }
+    scriptSnapshot.current = { nodeId: selectedNodeId, blocks: next, recoveryStored }
     void flushScripts()
   }
 
@@ -280,7 +311,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
               </div>
             </div>
             <div className="prose-scroll" onPasteCapture={pasteImage}>{loading ? <div className="editor-loading">載入內容…</div> : <EditorContent editor={editor} />}</div>
-            <div className="editor-status"><span>字數：{wordCount}</span><span className={saveStatus}>{saveStatus === 'saving' ? '儲存中…' : '✓ 已儲存'}</span></div>
+            <div className="editor-status"><span>字數：{wordCount}</span><span className={contentSaveState === 'saved' ? saveStatus : contentSaveState}>{contentSaveState === 'error' ? '儲存失敗，請先複製內容' : contentSaveState === 'recovery' ? '已保留復原草稿' : contentSaveState === 'saving' || saveStatus === 'saving' ? '儲存中…' : '✓ 已儲存'}</span></div>
           </div>
           <div className="script-pane">
             <div className="script-title"><strong>開發腳本</strong><button onClick={addScript}>＋ 新增行</button></div>

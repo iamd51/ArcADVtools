@@ -290,6 +290,17 @@ export interface ProjectBackup {
   created?: boolean
 }
 
+export interface RecoveryStatus {
+  required: boolean
+  project_id: string
+  project_name: string
+  detected_at: string
+  previous_started_at: string
+  previous_last_seen_at: string
+  database_ok: boolean
+  backup: ProjectBackup | null
+}
+
 export type SearchResultKind = 'node' | 'document' | 'script' | 'character' | 'location' | 'variable' | 'asset' | 'attachment'
 
 export interface SearchResult {
