@@ -9,6 +9,36 @@ function collectPageErrors(page: Page) {
   return errors
 }
 
+test('interface font size scales globally and persists after reload', async ({ page }) => {
+  const pageErrors = collectPageErrors(page)
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+  await page.getByRole('button', { name: '設定', exact: true }).click()
+
+  const standard = page.getByRole('radio', { name: '標準 100%', exact: true })
+  const extraLarge = page.getByRole('radio', { name: '特大 145%', exact: true })
+
+  await standard.click()
+  await expect(standard).toHaveAttribute('aria-checked', 'true')
+  const standardRootSize = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize))
+
+  await extraLarge.click()
+  await expect(extraLarge).toHaveAttribute('aria-checked', 'true')
+  const extraLargeRootSize = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize))
+  expect(extraLargeRootSize / standardRootSize).toBeCloseTo(1.45, 2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBeTruthy()
+
+  await page.reload()
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.dataset.fontScale)).toBe('extra-large')
+  await page.getByRole('button', { name: '設定', exact: true }).click()
+  await expect(page.getByRole('radio', { name: '特大 145%', exact: true })).toHaveAttribute('aria-checked', 'true')
+
+  await page.getByRole('radio', { name: '舒適 115%', exact: true }).click()
+  expect(pageErrors).toEqual([])
+})
+
 test('bottom editor collapses to give the story canvas more room and restores', async ({ page }) => {
   const pageErrors = collectPageErrors(page)
 
