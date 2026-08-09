@@ -614,6 +614,35 @@ def test_automatic_backup_settings_history_and_in_place_restore(tmp_path, monkey
             shutil.rmtree(created_path)
 
 
+def test_desktop_session_detects_unclean_exit_and_clears_recovery_notice(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_module, "DESKTOP_SESSION_FILE", tmp_path / "desktop-session.json")
+    monkeypatch.setattr(main_module, "BACKUPS_ROOT", tmp_path / "backups")
+
+    first_session = main_module.begin_desktop_session()
+    main_module.heartbeat_desktop_session()
+    first_state = json.loads(main_module.DESKTOP_SESSION_FILE.read_text(encoding="utf-8"))
+    assert first_state["session_id"] == first_session
+    assert first_state["status"] == "open"
+    assert first_state["last_seen_at"]
+
+    second_session = main_module.begin_desktop_session()
+    recovery = client.get("/api/recovery")
+    assert recovery.status_code == 200
+    assert recovery.json()["required"] is True
+    assert recovery.json()["project_id"] == main_module.ACTIVE_PROJECT_ID
+    assert recovery.json()["database_ok"] is True
+    assert recovery.json()["backup"] is None
+
+    dismissed = client.post("/api/recovery/dismiss")
+    assert dismissed.status_code == 200
+    assert client.get("/api/recovery").json()["required"] is False
+    main_module.finish_desktop_session(second_session)
+
+    third_session = main_module.begin_desktop_session()
+    assert client.get("/api/recovery").json()["required"] is False
+    main_module.finish_desktop_session(third_session)
+
+
 def test_create_template_project_switch_and_return_to_sample():
     for stale in PROJECTS_ROOT.glob("自動測試專案*.storyproject"):
         assert PROJECTS_ROOT.resolve() in stale.resolve().parents
