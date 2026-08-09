@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react'
-import { createProjectBackup, fetchBackupSettings } from './api'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { createProjectBackup, fetchBackupSettings, heartbeatRecoverySession } from './api'
 import { BottomEditor } from './components/BottomEditor'
 import { Inspector } from './components/Inspector'
 import { LeftSidebar } from './components/LeftSidebar'
@@ -10,6 +10,7 @@ import { ValidationDrawer } from './components/ValidationDrawer'
 import { useStoryStore } from './store'
 
 const RevisionCenter = lazy(() => import('./components/RevisionCenter').then((module) => ({ default: module.RevisionCenter })))
+const RecoveryDialog = lazy(() => import('./components/RecoveryDialog').then((module) => ({ default: module.RecoveryDialog })))
 
 export default function App() {
   const load = useStoryStore((state) => state.load)
@@ -25,12 +26,13 @@ export default function App() {
   const closeNodePage = useStoryStore((state) => state.closeNodePage)
   const closeRevisionCenter = useStoryStore((state) => state.closeRevisionCenter)
   const forceSave = useStoryStore((state) => state.forceSave)
+  const [recoveryPending, setRecoveryPending] = useState(false)
 
   useEffect(() => { void load() }, [load])
 
   useEffect(() => {
     const projectId = graph?.project.id
-    if (!projectId) return
+    if (!projectId || recoveryPending) return
     let active = true
     let running = false
     const backup = async () => {
@@ -57,7 +59,15 @@ export default function App() {
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', handleVisibility)
     }
-  }, [forceSave, graph?.project.id])
+  }, [forceSave, graph?.project.id, recoveryPending])
+
+  useEffect(() => {
+    if (!graph?.project.id) return
+    const heartbeat = () => void heartbeatRecoverySession().catch(() => undefined)
+    heartbeat()
+    const interval = window.setInterval(heartbeat, 30_000)
+    return () => window.clearInterval(interval)
+  }, [graph?.project.id])
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -113,6 +123,7 @@ export default function App() {
         </>}
       </div>
       <ValidationDrawer />
+      {graph && <Suspense fallback={null}><RecoveryDialog projectId={graph.project.id} projectName={graph.project.name} onPendingChange={setRecoveryPending} /></Suspense>}
     </div>
   )
 }

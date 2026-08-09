@@ -1,5 +1,6 @@
 import { seedGraph, seedScripts } from './data/seed'
-import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, GoogleSheetsPublishResult, GoogleSheetsStatus, ImageAnnotation, ImageAnnotationDocument, Location, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
+import { clearDocumentRecoveryDraft, clearProjectRecoveryDrafts, clearScriptRecoveryDraft, getProjectRecoveryDrafts } from './recoveryDrafts'
+import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, GoogleSheetsPublishResult, GoogleSheetsStatus, ImageAnnotation, ImageAnnotationDocument, Location, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, RecoveryStatus, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
 
 let activeProjectId = localStorage.getItem('story-planner-active-project') || 'project-yumachi'
 
@@ -170,11 +171,9 @@ export async function fetchDocument(nodeId: string): Promise<NodeDocument> {
 }
 
 export async function saveDocument(nodeId: string, tiptapJson: Record<string, unknown>, plainText: string): Promise<void> {
-  try {
-    await request(`/api/nodes/${nodeId}/document`, { method: 'PUT', body: JSON.stringify({ node_id: nodeId, tiptap_json: tiptapJson, plain_text: plainText }) })
-  } catch {
-    localStorage.setItem(`story-document-${nodeId}`, JSON.stringify({ tiptap_json: tiptapJson, plain_text: plainText }))
-  }
+  const projectId = activeProjectId
+  await request(`/api/nodes/${nodeId}/document`, { method: 'PUT', body: JSON.stringify({ node_id: nodeId, tiptap_json: tiptapJson, plain_text: plainText }) })
+  clearDocumentRecoveryDraft(projectId, nodeId)
 }
 
 export async function fetchScripts(nodeId: string): Promise<ScriptBlock[]> {
@@ -183,8 +182,9 @@ export async function fetchScripts(nodeId: string): Promise<ScriptBlock[]> {
 }
 
 export async function saveScripts(nodeId: string, blocks: ScriptBlock[]): Promise<void> {
-  try { await request(`/api/nodes/${nodeId}/script-blocks`, { method: 'PUT', body: JSON.stringify(blocks) }) }
-  catch { localStorage.setItem(`story-scripts-${nodeId}`, JSON.stringify(blocks)) }
+  const projectId = activeProjectId
+  await request(`/api/nodes/${nodeId}/script-blocks`, { method: 'PUT', body: JSON.stringify(blocks) })
+  clearScriptRecoveryDraft(projectId, nodeId)
 }
 
 export async function fetchNodeRevisions(nodeId: string): Promise<NodeRevisionSummary[]> {
@@ -309,6 +309,38 @@ export async function deleteProjectBackup(projectId: string, backupId: string): 
 
 export async function restoreProjectBackup(projectId: string, backupId: string): Promise<{ restored_backup_id: string; safety_backup_id: string }> {
   return request(`/api/projects/${projectId}/backups/${backupId}/restore`, { method: 'POST' })
+}
+
+export async function fetchRecoveryStatus(): Promise<RecoveryStatus> {
+  return request<RecoveryStatus>('/api/recovery')
+}
+
+export async function heartbeatRecoverySession(): Promise<void> {
+  await request('/api/recovery/heartbeat', { method: 'POST' })
+}
+
+export async function dismissRecoveryNotice(): Promise<void> {
+  await request('/api/recovery/dismiss', { method: 'POST' })
+}
+
+export async function applyRecoveryDrafts(projectId: string): Promise<{ documents: number; scripts: number }> {
+  if (projectId !== activeProjectId) throw new Error('請先開啟草稿所屬專案。')
+  const drafts = getProjectRecoveryDrafts(projectId)
+  const documents = Object.values(drafts.documents)
+  const scripts = Object.values(drafts.scripts)
+  await Promise.all([
+    ...documents.map((draft) => request(`/api/nodes/${draft.node_id}/document`, {
+      method: 'PUT',
+      body: JSON.stringify({ node_id: draft.node_id, tiptap_json: draft.tiptap_json, plain_text: draft.plain_text }),
+    })),
+    ...scripts.map((draft) => request(`/api/nodes/${draft.node_id}/script-blocks`, { method: 'PUT', body: JSON.stringify(draft.blocks) })),
+  ])
+  clearProjectRecoveryDrafts(projectId)
+  return { documents: documents.length, scripts: scripts.length }
+}
+
+export function discardRecoveryDrafts(projectId: string) {
+  clearProjectRecoveryDrafts(projectId)
 }
 
 export async function fetchProjects(): Promise<ProjectSummary[]> {

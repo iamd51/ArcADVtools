@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 import uvicorn  # noqa: E402
 
-from backend.app.main import app  # noqa: E402
+from backend.app.main import app, begin_desktop_session, finish_desktop_session  # noqa: E402
 from backend.desktop_window import DESKTOP_INDEX_HEADERS, start_desktop_window, versioned_app_url  # noqa: E402
 
 
@@ -95,9 +95,12 @@ def main() -> None:
                 time.sleep(0.25)
         return
 
+    session_id = begin_desktop_session() if server is not None else None
     try:
         start_desktop_window(desktop_launch_url(), DATA_ROOT)
     finally:
+        if session_id is not None:
+            finish_desktop_session(session_id)
         if server is not None:
             server.should_exit = True
         if server_thread is not None:

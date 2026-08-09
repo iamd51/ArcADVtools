@@ -65,6 +65,7 @@ FIGMA_LATEST_FILE = FIGMA_PUBLISH_ROOT / "latest.json"
 ACTIVE_STATE_FILE = ROOT / ".storyplanner-active.json"
 PROJECT_REGISTRY_FILE = ROOT / ".storyplanner-projects.json"
 BACKUP_SETTINGS_FILE = ROOT / ".storyplanner-backup-settings.json"
+DESKTOP_SESSION_FILE = ROOT / ".storyplanner-session.json"
 GOOGLE_OAUTH_CLIENT_FILE = ROOT / ".storyplanner-google-oauth-client.json"
 GOOGLE_OAUTH_TOKEN_FILE = ROOT / ".storyplanner-google-oauth-token.json"
 FRONTEND_ASSETS = BUNDLE_ROOT / "frontend" / "public" / "assets"
@@ -79,6 +80,7 @@ FIGMA_PUBLISH_ROOT.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_BACKUP_SETTINGS = {"enabled": True, "interval_minutes": 10, "retention_count": 20}
 BACKUP_LOCK = threading.Lock()
+DESKTOP_SESSION_LOCK = threading.Lock()
 GOOGLE_OAUTH_LOCK = threading.Lock()
 GOOGLE_OAUTH_STATES: dict[str, dict[str, Any]] = {}
 
@@ -260,6 +262,9 @@ def configure_project(path: Path, persist: bool = True) -> None:
     SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
     if persist:
         ACTIVE_STATE_FILE.write_text(json.dumps({"path": str(PROJECT_DIR)}, ensure_ascii=False), encoding="utf-8")
+        session_heartbeat = globals().get("heartbeat_desktop_session")
+        if callable(session_heartbeat):
+            session_heartbeat()
 
 
 def backfill_seed_assets(session: Session) -> None:
@@ -311,6 +316,109 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS), name="seed-assets")
+
+
+def active_project_identity() -> dict[str, str]:
+    manifest = manifest_data(PROJECT_DIR)
+    return {
+        "project_id": str(manifest.get("project_id", ACTIVE_PROJECT_ID)),
+        "project_name": str(manifest.get("name", PROJECT_DIR.stem)),
+        "project_path": str(PROJECT_DIR),
+    }
+
+
+def database_integrity_ok(path: Path | None = None) -> bool:
+    database_path = (path or DB_PATH).resolve()
+    if not database_path.is_file():
+        return False
+    connection = None
+    try:
+        connection = sqlite3.connect(f"file:{database_path.as_posix()}?mode=ro", uri=True, timeout=2)
+        result = connection.execute("PRAGMA quick_check").fetchone()
+        return bool(result and result[0] == "ok")
+    except sqlite3.Error:
+        return False
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def begin_desktop_session() -> str:
+    """Mark a desktop run as open and preserve evidence of an unclean prior exit."""
+    with DESKTOP_SESSION_LOCK:
+        previous = load_json(DESKTOP_SESSION_FILE)
+        now = datetime.now().astimezone().isoformat()
+        recovery = previous.get("recovery") if isinstance(previous.get("recovery"), dict) else None
+        if previous.get("status") == "open" and previous.get("session_id"):
+            recovery = {
+                "detected_at": now,
+                "previous_session_id": str(previous.get("session_id", "")),
+                "previous_started_at": str(previous.get("started_at", "")),
+                "previous_last_seen_at": str(previous.get("last_seen_at", previous.get("started_at", ""))),
+                "project_id": str(previous.get("project_id", ACTIVE_PROJECT_ID)),
+                "project_name": str(previous.get("project_name", PROJECT_DIR.stem)),
+                "project_path": str(previous.get("project_path", PROJECT_DIR)),
+            }
+        session_id = str(uuid.uuid4())
+        atomic_json_write(DESKTOP_SESSION_FILE, {
+            "session_id": session_id,
+            "status": "open",
+            "started_at": now,
+            "last_seen_at": now,
+            **active_project_identity(),
+            "recovery": recovery,
+        })
+        return session_id
+
+
+def heartbeat_desktop_session() -> None:
+    with DESKTOP_SESSION_LOCK:
+        state = load_json(DESKTOP_SESSION_FILE)
+        if state.get("status") != "open" or not state.get("session_id"):
+            return
+        state.update(active_project_identity())
+        state["last_seen_at"] = datetime.now().astimezone().isoformat()
+        atomic_json_write(DESKTOP_SESSION_FILE, state)
+
+
+def finish_desktop_session(session_id: str) -> None:
+    with DESKTOP_SESSION_LOCK:
+        state = load_json(DESKTOP_SESSION_FILE)
+        if state.get("session_id") != session_id or state.get("status") != "open":
+            return
+        now = datetime.now().astimezone().isoformat()
+        state.update({"status": "closed", "last_seen_at": now, "closed_at": now})
+        atomic_json_write(DESKTOP_SESSION_FILE, state)
+
+
+def recovery_status() -> dict[str, Any]:
+    with DESKTOP_SESSION_LOCK:
+        state = load_json(DESKTOP_SESSION_FILE)
+        notice = state.get("recovery") if isinstance(state.get("recovery"), dict) else None
+    identity = active_project_identity()
+    backup = None
+    if notice and notice.get("project_id") == ACTIVE_PROJECT_ID:
+        history = backup_metadata(ACTIVE_PROJECT_ID)
+        backup = history[0] if history else None
+    return {
+        "required": notice is not None,
+        "project_id": str((notice or identity).get("project_id", ACTIVE_PROJECT_ID)),
+        "project_name": str((notice or identity).get("project_name", PROJECT_DIR.stem)),
+        "detected_at": str((notice or {}).get("detected_at", "")),
+        "previous_started_at": str((notice or {}).get("previous_started_at", "")),
+        "previous_last_seen_at": str((notice or {}).get("previous_last_seen_at", "")),
+        "database_ok": database_integrity_ok(),
+        "backup": backup,
+    }
+
+
+def dismiss_desktop_recovery() -> None:
+    with DESKTOP_SESSION_LOCK:
+        state = load_json(DESKTOP_SESSION_FILE)
+        if not state:
+            return
+        state["recovery"] = None
+        atomic_json_write(DESKTOP_SESSION_FILE, state)
 
 
 NODE_FIELDS = ["id", "chapter_id", "readable_id", "node_type", "title", "summary", "purpose", "status", "position_x", "position_y", "location", "time", "characters", "developer_notes", "cover_url", "condition_expression"]
@@ -487,6 +595,23 @@ def graph_data(session: Session, project_id: str | None = None) -> dict[str, Any
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "project": ACTIVE_PROJECT_ID, "schema_revision": ACTIVE_SCHEMA_REVISION}
+
+
+@app.get("/api/recovery")
+def get_recovery_status() -> dict[str, Any]:
+    return recovery_status()
+
+
+@app.post("/api/recovery/heartbeat")
+def post_recovery_heartbeat() -> dict[str, bool]:
+    heartbeat_desktop_session()
+    return {"ok": True}
+
+
+@app.post("/api/recovery/dismiss")
+def post_recovery_dismiss() -> dict[str, bool]:
+    dismiss_desktop_recovery()
+    return {"ok": True}
 
 
 @app.get("/project-assets/{asset_path:path}")

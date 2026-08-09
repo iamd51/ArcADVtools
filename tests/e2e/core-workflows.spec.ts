@@ -105,6 +105,50 @@ test('switching nodes flushes the full-page document and preserves the canvas vi
   expect(pageErrors).toEqual([])
 })
 
+test('recovers a document draft that could not reach the database', async ({ page, request }) => {
+  const pageErrors = collectPageErrors(page)
+  const recoveryText = `異常關閉草稿復原驗證 ${Date.now()}`
+  const documentEndpoint = '**/api/nodes/node-sc002/document'
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+  await page.getByRole('button', { name: 'SC002 民宿', exact: true }).dblclick()
+  const editor = page.locator('.tiptap-editor')
+  await expect(editor).toBeVisible()
+
+  await page.route(documentEndpoint, async (route) => {
+    if (route.request().method() === 'PUT') await route.abort('failed')
+    else await route.continue()
+  })
+  await editor.fill(recoveryText)
+  await expect.poll(async () => page.evaluate(() => {
+    const store = JSON.parse(localStorage.getItem('arcnote-recovery-drafts-v1') ?? '{}')
+    return store.projects?.['project-yumachi']?.documents?.['node-sc002']?.plain_text ?? ''
+  })).toBe(recoveryText)
+  await page.waitForTimeout(800)
+  await expect(page.locator('.editor-status')).toContainText('已保留復原草稿')
+
+  await page.reload()
+  await expect(page.getByRole('dialog', { name: '發現可復原的編輯' })).toBeVisible()
+  await expect(page.getByText('找到尚未寫入的內容')).toBeVisible()
+  await expect(page.getByText('1 個劇情正文、0 組開發腳本')).toBeVisible()
+  await page.waitForTimeout(9000)
+  await expect(page.getByRole('dialog', { name: '發現可復原的編輯' })).toBeVisible()
+
+  await page.unroute(documentEndpoint)
+  await page.getByRole('button', { name: '恢復未完成內容' }).click()
+  await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: '發現可復原的編輯' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'SC002 民宿', exact: true }).dblclick()
+  await expect(page.locator('.tiptap-editor')).toHaveText(recoveryText)
+  await expect.poll(async () => {
+    const response = await request.get('http://127.0.0.1:8000/api/nodes/node-sc002/document')
+    return (await response.json()).plain_text
+  }).toBe(recoveryText)
+  expect(pageErrors.filter((message) => !message.includes('ERR_FAILED'))).toEqual([])
+})
+
 test('backup center creates a manual backup and persists its interval setting', async ({ page, request }) => {
   const pageErrors = collectPageErrors(page)
   await page.setViewportSize({ width: 900, height: 760 })
