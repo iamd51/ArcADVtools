@@ -79,6 +79,7 @@ BACKUPS_ROOT.mkdir(parents=True, exist_ok=True)
 FIGMA_PUBLISH_ROOT.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_BACKUP_SETTINGS = {"enabled": True, "interval_minutes": 10, "retention_count": 20}
+APP_VERSION = "0.1.6"
 BACKUP_LOCK = threading.Lock()
 DESKTOP_SESSION_LOCK = threading.Lock()
 GOOGLE_OAUTH_LOCK = threading.Lock()
@@ -385,7 +386,7 @@ if SessionLocal is not None:
             backfill_seed_assets(initial_session)
             initial_session.commit()
 
-app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.5")
+app = FastAPI(title="敘事工坊 Story Planner API", version=APP_VERSION)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "https://www.figma.com", "https://figma.com", "null"],
@@ -527,9 +528,6 @@ LOCATION_FIELDS = ["id", "name", "region", "description", "notes", "status"]
 REVISION_FIELDS = ["id", "node_id", "sequence", "reason", "summary", "content_hash", "restored_from_id", "created_at"]
 REVISION_RETENTION = 100
 ANNOTATION_TYPES = {"arrow", "rectangle", "number", "text", "blur"}
-APP_VERSION = "0.1.5"
-
-
 def row_dict(row: Any, fields: list[str]) -> dict[str, Any]:
     return {field: getattr(row, field) for field in fields}
 
@@ -683,6 +681,7 @@ def graph_data(session: Session, project_id: str | None = None) -> dict[str, Any
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
+        "version": APP_VERSION,
         "project": ACTIVE_PROJECT_ID,
         "schema_revision": ACTIVE_SCHEMA_REVISION,
         "safe_mode": PROJECT_SAFE_MODE is not None,

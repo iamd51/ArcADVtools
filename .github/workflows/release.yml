@@ -41,5 +41,5 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          files: packaging/installer/ArcADVtools-Setup-0.1.5.exe
+          files: packaging/installer/ArcADVtools-Setup-*.exe
           generate_release_notes: true

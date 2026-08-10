@@ -92,6 +92,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ArcNote-Windows-installer
-          path: packaging/installer/ArcADVtools-Setup-0.1.5.exe
+          path: packaging/installer/ArcADVtools-Setup-*.exe
           if-no-files-found: error
           retention-days: 14
