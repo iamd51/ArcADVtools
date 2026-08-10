@@ -24,6 +24,7 @@ assert client.post("/api/projects/project-yumachi/open").status_code == 200
 def test_health_and_seed_graph():
     health = client.get("/api/health").json()
     assert health["status"] == "ok"
+    assert health["version"] == "0.1.6"
     assert health["schema_revision"] == SCHEMA_REVISION
     response = client.get("/api/projects/project-yumachi/graph")
     assert response.status_code == 200
