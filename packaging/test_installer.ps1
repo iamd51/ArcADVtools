@@ -1,5 +1,7 @@
 ﻿$ErrorActionPreference = 'Stop'
-$installer = Join-Path $PSScriptRoot 'installer\ArcADVtools-Setup-0.1.5.exe'
+$versionMatch = [regex]::Match((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ArcADVtools.iss') -Raw), '#define MyAppVersion "([^"]+)"')
+if (-not $versionMatch.Success) { throw '無法從 ArcADVtools.iss 讀取版本號。' }
+$installer = Join-Path $PSScriptRoot "installer\ArcADVtools-Setup-$($versionMatch.Groups[1].Value).exe"
 $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $testId = [guid]::NewGuid().ToString('N')
 $installRoot = Join-Path $tempRoot "ArcADVtools-install-qa-$testId"
