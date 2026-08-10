@@ -643,6 +643,81 @@ def test_desktop_session_detects_unclean_exit_and_clears_recovery_notice(tmp_pat
     main_module.finish_desktop_session(third_session)
 
 
+def test_corrupt_project_starts_read_only_and_restores_only_a_validated_backup(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_module, "BACKUPS_ROOT", tmp_path / "backups")
+    monkeypatch.setattr(main_module, "PROJECT_REGISTRY_FILE", tmp_path / "project-registry.json")
+    project_parent = tmp_path / "專案"
+    project_parent.mkdir()
+    created_path = None
+    preserved_path = None
+    try:
+        created = client.post("/api/projects", json={
+            "name": "損壞復原驗收", "template": "blank", "parent_path": str(project_parent),
+        })
+        assert created.status_code == 200, created.text
+        project_id = created.json()["id"]
+        created_path = Path(created.json()["path"]).resolve()
+        valid_backup = client.post(f"/api/projects/{project_id}/backups?reason=manual&force=true")
+        assert valid_backup.status_code == 200, valid_backup.text
+
+        backup_root = main_module.backup_project_directory(project_id)
+        invalid_id = "20991231-235959-deadbeef"
+        invalid_archive = backup_root / f"{invalid_id}.storyzip"
+        with zipfile.ZipFile(invalid_archive, "w") as archive:
+            archive.writestr("manifest.json", json.dumps({"project_id": project_id, "name": "損壞復原驗收"}, ensure_ascii=False))
+            archive.writestr("project.db", b"not a sqlite database")
+        (backup_root / f"{invalid_id}.json").write_text(json.dumps({
+            "id": invalid_id,
+            "project_id": project_id,
+            "project_name": "損壞復原驗收",
+            "created_at": "2099-12-31T23:59:59+08:00",
+            "reason": "manual",
+            "filename": invalid_archive.name,
+        }, ensure_ascii=False), encoding="utf-8")
+
+        assert client.post("/api/projects/project-yumachi/open").status_code == 200
+        corrupted_bytes = b"ArcNote deliberately corrupted database"
+        (created_path / "project.db").write_bytes(corrupted_bytes)
+
+        with pytest.raises(main_module.ProjectDatabaseError, match="完整性檢查"):
+            main_module.configure_project(created_path)
+        assert main_module.ACTIVE_PROJECT_ID == "project-yumachi"
+
+        main_module.enter_project_safe_mode(created_path, "file is not a database")
+        recovery = client.get("/api/recovery")
+        assert recovery.status_code == 200
+        payload = recovery.json()
+        assert payload["required"] is True
+        assert payload["safe_mode"] is True
+        assert payload["database_ok"] is False
+        assert payload["backup"]["id"] == valid_backup.json()["id"]
+        assert next(item for item in payload["backups"] if item["id"] == invalid_id)["valid"] is False
+
+        blocked = client.patch("/api/nodes/anything", json={"title": "不應寫入"})
+        assert blocked.status_code == 503
+        assert client.post(f"/api/projects/{project_id}/backups?reason=manual&force=true").status_code == 503
+        assert (created_path / "project.db").read_bytes() == corrupted_bytes
+
+        restored = client.post(f"/api/projects/{project_id}/backups/{valid_backup.json()['id']}/restore")
+        assert restored.status_code == 200, restored.text
+        restored_payload = restored.json()
+        preserved_path = Path(restored_payload["preserved_path"])
+        assert restored_payload["safety_backup_id"] == ""
+        assert preserved_path.is_dir()
+        assert (preserved_path / "project.db").read_bytes() == corrupted_bytes
+        assert main_module.PROJECT_SAFE_MODE is None
+        graph = client.get(f"/api/projects/{project_id}/graph")
+        assert graph.status_code == 200
+        assert graph.json()["project"]["name"] == "損壞復原驗收"
+    finally:
+        if main_module.ACTIVE_PROJECT_ID != "project-yumachi" or main_module.PROJECT_SAFE_MODE is not None:
+            main_module.configure_project(main_module.DEFAULT_PROJECT_DIR)
+        if created_path and created_path.is_dir():
+            shutil.rmtree(created_path)
+        if preserved_path and preserved_path.is_dir():
+            shutil.rmtree(preserved_path)
+
+
 def test_create_template_project_switch_and_return_to_sample():
     for stale in PROJECTS_ROOT.glob("自動測試專案*.storyproject"):
         assert PROJECTS_ROOT.resolve() in stale.resolve().parents
