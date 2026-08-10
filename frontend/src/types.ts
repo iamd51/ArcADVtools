@@ -288,17 +288,23 @@ export interface ProjectBackup {
   size: number
   download_url: string
   created?: boolean
+  valid?: boolean
+  validation_error?: string
 }
 
 export interface RecoveryStatus {
   required: boolean
+  safe_mode: boolean
   project_id: string
   project_name: string
+  project_path: string
+  database_error: string
   detected_at: string
   previous_started_at: string
   previous_last_seen_at: string
   database_ok: boolean
   backup: ProjectBackup | null
+  backups: ProjectBackup[]
 }
 
 export type SearchResultKind = 'node' | 'document' | 'script' | 'character' | 'location' | 'variable' | 'asset' | 'attachment'

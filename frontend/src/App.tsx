@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { createProjectBackup, fetchBackupSettings, heartbeatRecoverySession } from './api'
+import { createProjectBackup, fetchBackupSettings, fetchRecoveryStatus, heartbeatRecoverySession } from './api'
 import { BottomEditor } from './components/BottomEditor'
 import { Inspector } from './components/Inspector'
 import { LeftSidebar } from './components/LeftSidebar'
@@ -8,9 +8,11 @@ import { StoryCanvas } from './components/StoryCanvas'
 import { TopBar } from './components/TopBar'
 import { ValidationDrawer } from './components/ValidationDrawer'
 import { useStoryStore } from './store'
+import type { RecoveryStatus } from './types'
 
 const RevisionCenter = lazy(() => import('./components/RevisionCenter').then((module) => ({ default: module.RevisionCenter })))
 const RecoveryDialog = lazy(() => import('./components/RecoveryDialog').then((module) => ({ default: module.RecoveryDialog })))
+const DatabaseRecoveryScreen = lazy(() => import('./components/DatabaseRecoveryScreen').then((module) => ({ default: module.DatabaseRecoveryScreen })))
 
 export default function App() {
   const load = useStoryStore((state) => state.load)
@@ -27,8 +29,24 @@ export default function App() {
   const closeRevisionCenter = useStoryStore((state) => state.closeRevisionCenter)
   const forceSave = useStoryStore((state) => state.forceSave)
   const [recoveryPending, setRecoveryPending] = useState(false)
+  const [startupRecovery, setStartupRecovery] = useState<RecoveryStatus | null | undefined>(undefined)
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    let active = true
+    fetchRecoveryStatus().then((status) => {
+      if (!active) return
+      if (status.safe_mode) setStartupRecovery(status)
+      else {
+        setStartupRecovery(null)
+        void load()
+      }
+    }).catch(() => {
+      if (!active) return
+      setStartupRecovery(null)
+      void load()
+    })
+    return () => { active = false }
+  }, [load])
 
   useEffect(() => {
     const projectId = graph?.project.id
@@ -108,6 +126,14 @@ export default function App() {
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
   }, [closeNodePage, closeRevisionCenter, copiedNodeId, copySelected, deleteSelected, duplicateSelected, graph, pasteCopied, selectedEdgeId, selectedNodeId, workspaceView])
+
+  if (startupRecovery === undefined) {
+    return <div className="app-startup" role="status">正在檢查專案資料…</div>
+  }
+
+  if (startupRecovery?.safe_mode) {
+    return <Suspense fallback={<div className="app-startup" role="status">正在載入安全復原模式…</div>}><DatabaseRecoveryScreen initialStatus={startupRecovery} /></Suspense>
+  }
 
   return (
     <div className="app-shell">

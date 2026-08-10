@@ -23,7 +23,7 @@ from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -83,6 +83,7 @@ BACKUP_LOCK = threading.Lock()
 DESKTOP_SESSION_LOCK = threading.Lock()
 GOOGLE_OAUTH_LOCK = threading.Lock()
 GOOGLE_OAUTH_STATES: dict[str, dict[str, Any]] = {}
+BACKUP_VALIDATION_CACHE: dict[tuple[str, int, int, str], tuple[bool, str]] = {}
 
 
 def enable_foreign_keys(dbapi_connection, _) -> None:
@@ -235,31 +236,104 @@ EXPORTS = PROJECT_DIR / "exports"
 ACTIVE_PROJECT_ID = manifest_data(PROJECT_DIR).get("project_id", SEED_PROJECT_ID)
 engine = None
 SessionLocal = None
-ACTIVE_SCHEMA_REVISION = ""
+ACTIVE_SCHEMA_REVISION = str(manifest_data(PROJECT_DIR).get("schema_revision", ""))
+PROJECT_SAFE_MODE: dict[str, str] | None = None
+
+
+class ProjectDatabaseError(RuntimeError):
+    """Raised before a project database can be opened or migrated safely."""
+
+
+def database_integrity_error(path: Path) -> str | None:
+    database_path = path.resolve()
+    if not database_path.is_file():
+        return "找不到 project.db"
+    connection = None
+    try:
+        connection = sqlite3.connect(f"file:{database_path.as_posix()}?mode=ro", uri=True, timeout=2)
+        connection.execute("PRAGMA query_only=ON")
+        result = connection.execute("PRAGMA quick_check").fetchone()
+        if not result or result[0] != "ok":
+            return str(result[0] if result else "資料庫未回傳檢查結果")
+        return None
+    except sqlite3.Error as exc:
+        return str(exc)
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def database_integrity_ok(path: Path | None = None) -> bool:
+    return database_integrity_error(path or DB_PATH) is None
+
+
+def enter_project_safe_mode(path: Path, reason: str) -> None:
+    global PROJECT_DIR, DB_PATH, ASSET_ORIGINALS, ASSET_WEB, ASSET_THUMBS, ATTACHMENTS, EXPORTS, ACTIVE_PROJECT_ID, ACTIVE_SCHEMA_REVISION, PROJECT_SAFE_MODE, engine, SessionLocal
+    resolved = path.resolve()
+    if engine is not None:
+        engine.dispose()
+    manifest = manifest_data(resolved)
+    PROJECT_DIR = resolved
+    DB_PATH = resolved / "project.db"
+    ASSET_ORIGINALS = resolved / "assets" / "originals"
+    ASSET_WEB = resolved / "assets" / "web"
+    ASSET_THUMBS = resolved / "assets" / "thumbnails"
+    ATTACHMENTS = resolved / "attachments"
+    EXPORTS = resolved / "exports"
+    ACTIVE_PROJECT_ID = str(manifest.get("project_id", SEED_PROJECT_ID))
+    ACTIVE_SCHEMA_REVISION = str(manifest.get("schema_revision", ""))
+    engine = None
+    SessionLocal = None
+    PROJECT_SAFE_MODE = {
+        "project_id": ACTIVE_PROJECT_ID,
+        "project_name": str(manifest.get("name", resolved.stem)),
+        "project_path": str(resolved),
+        "error": reason,
+    }
 
 
 def configure_project(path: Path, persist: bool = True) -> None:
-    global PROJECT_DIR, DB_PATH, ASSET_ORIGINALS, ASSET_WEB, ASSET_THUMBS, ATTACHMENTS, EXPORTS, ACTIVE_PROJECT_ID, ACTIVE_SCHEMA_REVISION, engine, SessionLocal
+    global PROJECT_DIR, DB_PATH, ASSET_ORIGINALS, ASSET_WEB, ASSET_THUMBS, ATTACHMENTS, EXPORTS, ACTIVE_PROJECT_ID, ACTIVE_SCHEMA_REVISION, PROJECT_SAFE_MODE, engine, SessionLocal
     resolved = path.resolve()
     if resolved not in project_directories():
         raise HTTPException(404, "Project folder not found")
-    if engine is not None:
-        engine.dispose()
+    target_db = resolved / "project.db"
+    integrity_error = database_integrity_error(target_db)
+    if integrity_error:
+        raise ProjectDatabaseError(f"資料庫完整性檢查未通過：{integrity_error}")
+    target_engine = None
+    try:
+        target_revision = migrate_database(target_db)
+        update_manifest_schema(resolved, target_revision)
+        target_engine = create_engine(f"sqlite:///{target_db.as_posix()}", connect_args={"check_same_thread": False})
+        event.listen(target_engine, "connect", enable_foreign_keys)
+        target_session = sessionmaker(bind=target_engine, expire_on_commit=False)
+        target_asset_originals = resolved / "assets" / "originals"
+        target_asset_web = resolved / "assets" / "web"
+        target_asset_thumbs = resolved / "assets" / "thumbnails"
+        target_attachments = resolved / "attachments"
+        target_exports = resolved / "exports"
+        for folder in (target_asset_originals, target_asset_web, target_asset_thumbs, target_attachments, target_exports):
+            folder.mkdir(parents=True, exist_ok=True)
+    except Exception as exc:
+        if target_engine is not None:
+            target_engine.dispose()
+        raise ProjectDatabaseError(f"資料庫無法安全開啟：{exc}") from exc
+    previous_engine = engine
     PROJECT_DIR = resolved
-    DB_PATH = PROJECT_DIR / "project.db"
-    ASSET_ORIGINALS = PROJECT_DIR / "assets" / "originals"
-    ASSET_WEB = PROJECT_DIR / "assets" / "web"
-    ASSET_THUMBS = PROJECT_DIR / "assets" / "thumbnails"
-    ATTACHMENTS = PROJECT_DIR / "attachments"
-    EXPORTS = PROJECT_DIR / "exports"
-    for folder in (ASSET_ORIGINALS, ASSET_WEB, ASSET_THUMBS, ATTACHMENTS, EXPORTS):
-        folder.mkdir(parents=True, exist_ok=True)
+    DB_PATH = target_db
+    ASSET_ORIGINALS = target_asset_originals
+    ASSET_WEB = target_asset_web
+    ASSET_THUMBS = target_asset_thumbs
+    ATTACHMENTS = target_attachments
+    EXPORTS = target_exports
     ACTIVE_PROJECT_ID = manifest_data(PROJECT_DIR).get("project_id", SEED_PROJECT_ID)
-    ACTIVE_SCHEMA_REVISION = migrate_database(DB_PATH)
-    update_manifest_schema(PROJECT_DIR, ACTIVE_SCHEMA_REVISION)
-    engine = create_engine(f"sqlite:///{DB_PATH.as_posix()}", connect_args={"check_same_thread": False})
-    event.listen(engine, "connect", enable_foreign_keys)
-    SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+    ACTIVE_SCHEMA_REVISION = target_revision
+    engine = target_engine
+    SessionLocal = target_session
+    PROJECT_SAFE_MODE = None
+    if previous_engine is not None and previous_engine is not target_engine:
+        previous_engine.dispose()
     if persist:
         ACTIVE_STATE_FILE.write_text(json.dumps({"path": str(PROJECT_DIR)}, ensure_ascii=False), encoding="utf-8")
         session_heartbeat = globals().get("heartbeat_desktop_session")
@@ -300,12 +374,16 @@ def backfill_seed_assets(session: Session) -> None:
                 session.add(AssetUsage(id=usage_id, asset_id=asset_id, entity_type="story_node", entity_id=node_id, usage_role="cover"))
 
 
-configure_project(PROJECT_DIR, persist=False)
-with SessionLocal() as initial_session:
-    if PROJECT_DIR == DEFAULT_PROJECT_DIR.resolve():
-        seed_database(initial_session)
-        backfill_seed_assets(initial_session)
-        initial_session.commit()
+try:
+    configure_project(PROJECT_DIR, persist=False)
+except Exception as startup_error:
+    enter_project_safe_mode(PROJECT_DIR, str(startup_error))
+if SessionLocal is not None:
+    with SessionLocal() as initial_session:
+        if PROJECT_DIR == DEFAULT_PROJECT_DIR.resolve():
+            seed_database(initial_session)
+            backfill_seed_assets(initial_session)
+            initial_session.commit()
 
 app = FastAPI(title="敘事工坊 Story Planner API", version="0.1.5")
 app.add_middleware(
@@ -318,6 +396,26 @@ app.add_middleware(
 app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS), name="seed-assets")
 
 
+@app.middleware("http")
+async def safe_mode_api_guard(request: Request, call_next):
+    if PROJECT_SAFE_MODE and request.url.path.startswith("/api/"):
+        path = request.url.path
+        method = request.method.upper()
+        allowed = (
+            (method == "GET" and path in {"/api/health", "/api/recovery", "/api/projects"})
+            or (method == "POST" and bool(re.fullmatch(r"/api/projects/[^/]+/open", path)))
+            or (method == "GET" and bool(re.fullmatch(r"/api/projects/[^/]+/backups", path)))
+            or (method == "GET" and bool(re.fullmatch(r"/api/projects/[^/]+/backups/[^/]+/download", path)))
+            or (method == "POST" and bool(re.fullmatch(r"/api/projects/[^/]+/backups/[^/]+/restore", path)))
+        )
+        if not allowed:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "專案資料庫未通過安全檢查，目前只允許復原或切換到其他專案。"},
+            )
+    return await call_next(request)
+
+
 def active_project_identity() -> dict[str, str]:
     manifest = manifest_data(PROJECT_DIR)
     return {
@@ -325,22 +423,6 @@ def active_project_identity() -> dict[str, str]:
         "project_name": str(manifest.get("name", PROJECT_DIR.stem)),
         "project_path": str(PROJECT_DIR),
     }
-
-
-def database_integrity_ok(path: Path | None = None) -> bool:
-    database_path = (path or DB_PATH).resolve()
-    if not database_path.is_file():
-        return False
-    connection = None
-    try:
-        connection = sqlite3.connect(f"file:{database_path.as_posix()}?mode=ro", uri=True, timeout=2)
-        result = connection.execute("PRAGMA quick_check").fetchone()
-        return bool(result and result[0] == "ok")
-    except sqlite3.Error:
-        return False
-    finally:
-        if connection is not None:
-            connection.close()
 
 
 def begin_desktop_session() -> str:
@@ -396,19 +478,24 @@ def recovery_status() -> dict[str, Any]:
         state = load_json(DESKTOP_SESSION_FILE)
         notice = state.get("recovery") if isinstance(state.get("recovery"), dict) else None
     identity = active_project_identity()
-    backup = None
-    if notice and notice.get("project_id") == ACTIVE_PROJECT_ID:
-        history = backup_metadata(ACTIVE_PROJECT_ID)
-        backup = history[0] if history else None
+    safe_mode = PROJECT_SAFE_MODE
+    backups: list[dict[str, Any]] = []
+    if safe_mode or (notice and notice.get("project_id") == ACTIVE_PROJECT_ID):
+        backups = validated_backup_metadata(ACTIVE_PROJECT_ID)
+    backup = next((item for item in backups if item.get("valid") is True), None)
     return {
-        "required": notice is not None,
-        "project_id": str((notice or identity).get("project_id", ACTIVE_PROJECT_ID)),
-        "project_name": str((notice or identity).get("project_name", PROJECT_DIR.stem)),
+        "required": safe_mode is not None or notice is not None,
+        "safe_mode": safe_mode is not None,
+        "project_id": str((safe_mode or notice or identity).get("project_id", ACTIVE_PROJECT_ID)),
+        "project_name": str((safe_mode or notice or identity).get("project_name", PROJECT_DIR.stem)),
+        "project_path": str((safe_mode or notice or identity).get("project_path", PROJECT_DIR)),
+        "database_error": str((safe_mode or {}).get("error", "")),
         "detected_at": str((notice or {}).get("detected_at", "")),
         "previous_started_at": str((notice or {}).get("previous_started_at", "")),
         "previous_last_seen_at": str((notice or {}).get("previous_last_seen_at", "")),
-        "database_ok": database_integrity_ok(),
+        "database_ok": safe_mode is None and database_integrity_ok(),
         "backup": backup,
+        "backups": backups,
     }
 
 
@@ -593,8 +680,13 @@ def graph_data(session: Session, project_id: str | None = None) -> dict[str, Any
 
 
 @app.get("/api/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "project": ACTIVE_PROJECT_ID, "schema_revision": ACTIVE_SCHEMA_REVISION}
+def health() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "project": ACTIVE_PROJECT_ID,
+        "schema_revision": ACTIVE_SCHEMA_REVISION,
+        "safe_mode": PROJECT_SAFE_MODE is not None,
+    }
 
 
 @app.get("/api/recovery")
@@ -731,7 +823,10 @@ def open_project(project_id: str) -> dict[str, Any]:
         if manifest.get("project_id") == project_id:
             manifest["last_opened_at"] = datetime.now().astimezone().isoformat()
             (path / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-            configure_project(path)
+            try:
+                configure_project(path)
+            except (OSError, RuntimeError) as exc:
+                raise HTTPException(422, f"專案無法安全開啟：{exc}") from exc
             return {"id": project_id, "name": manifest.get("name", path.stem), "active": True}
     raise HTTPException(404, "Project not found")
 
@@ -2597,6 +2692,77 @@ def backup_metadata(project_id: str) -> list[dict[str, Any]]:
     return sorted(result, key=lambda item: str(item.get("created_at", "")), reverse=True)
 
 
+def extract_validated_backup(archive_path: Path, staging: Path, expected_project_id: str) -> None:
+    try:
+        archive = zipfile.ZipFile(archive_path)
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise ValueError("備份壓縮檔無法讀取") from exc
+    with archive:
+        total_size = 0
+        for item in archive.infolist():
+            member_path = Path(item.filename)
+            unix_mode = item.external_attr >> 16
+            total_size += item.file_size
+            if (
+                member_path.is_absolute()
+                or bool(member_path.drive)
+                or ".." in member_path.parts
+                or item.filename.startswith(("/", "\\"))
+                or unix_mode & 0o170000 == 0o120000
+            ):
+                raise ValueError("備份內含不安全的檔案路徑")
+            if total_size > 4 * 1024 * 1024 * 1024:
+                raise ValueError("備份解壓縮後容量異常過大")
+        archive.extractall(staging)
+    restored_manifest = manifest_data(staging)
+    if restored_manifest.get("project_id") != expected_project_id:
+        raise ValueError("備份屬於另一個專案")
+    restored_db = staging / "project.db"
+    integrity_error = database_integrity_error(restored_db)
+    if integrity_error:
+        raise ValueError(f"備份資料庫未通過完整性檢查：{integrity_error}")
+    connection = sqlite3.connect(f"file:{restored_db.resolve().as_posix()}?mode=ro", uri=True, timeout=2)
+    try:
+        project_row = connection.execute("SELECT id FROM projects WHERE id = ? LIMIT 1", (expected_project_id,)).fetchone()
+        if not project_row:
+            raise ValueError("備份資料庫內找不到相符的專案資料")
+    except sqlite3.Error as exc:
+        raise ValueError(f"備份資料表無法驗證：{exc}") from exc
+    finally:
+        connection.close()
+
+
+def backup_validation(project_id: str, archive_path: Path) -> tuple[bool, str]:
+    try:
+        stat = archive_path.stat()
+    except OSError as exc:
+        return False, str(exc)
+    key = (str(archive_path.resolve()), stat.st_size, stat.st_mtime_ns, project_id)
+    cached = BACKUP_VALIDATION_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        with tempfile.TemporaryDirectory(prefix="story-backup-check-") as temp_name:
+            extract_validated_backup(archive_path, Path(temp_name), project_id)
+        result = (True, "")
+    except (OSError, ValueError, RuntimeError, NotImplementedError, zipfile.BadZipFile) as exc:
+        result = (False, str(exc))
+    BACKUP_VALIDATION_CACHE[key] = result
+    return result
+
+
+def validated_backup_metadata(project_id: str) -> list[dict[str, Any]]:
+    result = []
+    for item in backup_metadata(project_id):
+        try:
+            _, archive_path, _ = find_backup(project_id, str(item["id"]))
+            valid, validation_error = backup_validation(project_id, archive_path)
+        except (HTTPException, KeyError, OSError) as exc:
+            valid, validation_error = False, str(exc)
+        result.append({**item, "valid": valid, "validation_error": validation_error})
+    return result
+
+
 def find_backup(project_id: str, backup_id: str) -> tuple[dict[str, Any], Path, Path]:
     if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{8}", backup_id):
         raise HTTPException(404, "Backup not found")
@@ -2736,30 +2902,18 @@ def perform_project_backup_restore(project_id: str, backup_id: str) -> dict[str,
     if project_id != ACTIVE_PROJECT_ID:
         raise HTTPException(409, "Open the project before restoring a backup")
     _, archive_path, _ = find_backup(project_id, backup_id)
-    safety_backup = build_project_backup(project_id, "pre_restore", force=True)
+    safe_restore = PROJECT_SAFE_MODE is not None
+    safety_backup = None if safe_restore else build_project_backup(project_id, "pre_restore", force=True)
     current_path = PROJECT_DIR.resolve()
     parent = current_path.parent
     staging = Path(tempfile.mkdtemp(prefix=".arcnote-restore-new-", dir=parent))
-    rollback = parent / f".arcnote-restore-old-{uuid.uuid4().hex}"
+    if safe_restore:
+        stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
+        rollback = parent / f"{current_path.name}.corrupt-{stamp}-{uuid.uuid4().hex[:6]}"
+    else:
+        rollback = parent / f".arcnote-restore-old-{uuid.uuid4().hex}"
     try:
-        with zipfile.ZipFile(archive_path) as archive:
-            for item in archive.infolist():
-                member_path = Path(item.filename)
-                if member_path.is_absolute() or ".." in member_path.parts:
-                    raise ValueError("Unsafe path in backup")
-            archive.extractall(staging)
-        restored_manifest = manifest_data(staging)
-        if restored_manifest.get("project_id") != project_id:
-            raise ValueError("Backup belongs to another project")
-        restored_db = staging / "project.db"
-        if not restored_db.is_file():
-            raise ValueError("Backup is missing project.db")
-        connection = sqlite3.connect(restored_db)
-        try:
-            if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-                raise ValueError("Backup database failed integrity check")
-        finally:
-            connection.close()
+        extract_validated_backup(archive_path, staging, project_id)
 
         if engine is not None:
             engine.dispose()
@@ -2767,18 +2921,30 @@ def perform_project_backup_restore(project_id: str, backup_id: str) -> dict[str,
         try:
             os.replace(staging, current_path)
             configure_project(current_path)
-        except Exception:
+        except Exception as restore_error:
+            failed_restore = None
             if current_path.exists():
-                shutil.rmtree(current_path, ignore_errors=True)
-            os.replace(rollback, current_path)
-            configure_project(current_path)
+                failed_restore = parent / f".arcnote-restore-failed-{uuid.uuid4().hex}"
+                os.replace(current_path, failed_restore)
+            if rollback.exists():
+                os.replace(rollback, current_path)
+            if safe_restore:
+                enter_project_safe_mode(current_path, str((PROJECT_SAFE_MODE or {}).get("error", restore_error)))
+            else:
+                configure_project(current_path)
             raise
-        shutil.rmtree(rollback, ignore_errors=True)
+        if not safe_restore:
+            shutil.rmtree(rollback, ignore_errors=True)
     except Exception as exc:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
         raise HTTPException(422, f"無法還原備份：{exc}") from exc
-    return {"ok": True, "restored_backup_id": backup_id, "safety_backup_id": safety_backup["id"]}
+    return {
+        "ok": True,
+        "restored_backup_id": backup_id,
+        "safety_backup_id": safety_backup["id"] if safety_backup else "",
+        "preserved_path": str(rollback) if safe_restore else "",
+    }
 
 
 @app.get("/api/projects/{project_id}/backup")

@@ -149,6 +149,54 @@ test('recovers a document draft that could not reach the database', async ({ pag
   expect(pageErrors.filter((message) => !message.includes('ERR_FAILED'))).toEqual([])
 })
 
+test('blocks editing in database safe mode and restores a validated backup', async ({ page }) => {
+  const pageErrors = collectPageErrors(page)
+  let graphRequests = 0
+  let restoredBackup = ''
+  const recoveryStatus = {
+    required: true,
+    safe_mode: true,
+    project_id: 'safe-project',
+    project_name: '受損專案',
+    project_path: 'D:\\Stories\\受損專案.storyproject',
+    database_error: '資料庫完整性檢查未通過：file is not a database',
+    detected_at: '',
+    previous_started_at: '',
+    previous_last_seen_at: '',
+    database_ok: false,
+    backup: null,
+    backups: [
+      { id: 'good-backup', project_id: 'safe-project', project_name: '受損專案', created_at: '2026-08-10T20:00:00+08:00', reason: 'automatic', filename: 'good.storyzip', size: 1048576, download_url: '/good', valid: true, validation_error: '' },
+      { id: 'bad-backup', project_id: 'safe-project', project_name: '受損專案', created_at: '2026-08-10T21:00:00+08:00', reason: 'manual', filename: 'bad.storyzip', size: 2048, download_url: '/bad', valid: false, validation_error: '備份資料庫未通過完整性檢查' },
+    ],
+  }
+
+  page.on('request', (request) => { if (request.url().includes('/graph')) graphRequests += 1 })
+  await page.route('**/api/recovery', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(recoveryStatus) }))
+  await page.route('**/api/projects', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([
+    { id: 'safe-project', name: '受損專案', template: 'blank', path: recoveryStatus.project_path, active: true, last_opened_at: '' },
+    { id: 'healthy-project', name: '另一個健康專案', template: 'blank', path: 'D:\\Stories\\健康.storyproject', active: false, last_opened_at: '' },
+  ]) }))
+  await page.route('**/api/projects/safe-project/backups/good-backup/restore', async (route) => {
+    restoredBackup = 'good-backup'
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ restored_backup_id: 'good-backup', safety_backup_id: '', preserved_path: 'D:\\Stories\\受損專案.storyproject.corrupt-20260810-210000' }) })
+  })
+
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '專案資料庫需要復原' })).toBeVisible()
+  await expect(page.getByText('已停止寫入')).toBeVisible()
+  await expect(page.getByText('備份資料庫未通過完整性檢查')).toBeVisible()
+  await expect(page.getByRole('button', { name: '不可使用' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: /專案：/ })).toHaveCount(0)
+  expect(graphRequests).toBe(0)
+
+  await page.getByRole('button', { name: '還原這份備份' }).click()
+  await expect(page.getByRole('heading', { name: '備份已通過驗證並完成還原' })).toBeVisible()
+  await expect(page.getByText(/\.corrupt-20260810-210000/)).toBeVisible()
+  expect(restoredBackup).toBe('good-backup')
+  expect(pageErrors).toEqual([])
+})
+
 test('backup center creates a manual backup and persists its interval setting', async ({ page, request }) => {
   const pageErrors = collectPageErrors(page)
   await page.setViewportSize({ width: 900, height: 760 })

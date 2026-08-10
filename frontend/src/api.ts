@@ -307,7 +307,7 @@ export async function deleteProjectBackup(projectId: string, backupId: string): 
   await request(`/api/projects/${projectId}/backups/${backupId}`, { method: 'DELETE' })
 }
 
-export async function restoreProjectBackup(projectId: string, backupId: string): Promise<{ restored_backup_id: string; safety_backup_id: string }> {
+export async function restoreProjectBackup(projectId: string, backupId: string): Promise<{ restored_backup_id: string; safety_backup_id: string; preserved_path: string }> {
   return request(`/api/projects/${projectId}/backups/${backupId}/restore`, { method: 'POST' })
 }
 
