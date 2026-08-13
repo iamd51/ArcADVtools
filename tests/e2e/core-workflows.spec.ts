@@ -70,6 +70,64 @@ test('bottom editor collapses to give the story canvas more room and restores', 
   expect(pageErrors).toEqual([])
 })
 
+test('links searchable characters and locations, syncs renames, and opens usage nodes', async ({ page, request }) => {
+  const pageErrors = collectPageErrors(page)
+  const graphResponse = await request.get('http://127.0.0.1:8000/api/projects/project-yumachi/graph')
+  const graph = await graphResponse.json()
+  const originalNode = graph.nodes.find((node: { id: string }) => node.id === 'node-sc001')
+  const landlord = graph.characters.find((item: { id: string }) => item.id === 'character-landlord')
+  expect(originalNode).toBeTruthy()
+  expect(landlord).toBeTruthy()
+
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await page.goto('/')
+    await expect(page.getByRole('button', { name: /專案：\s*幽町奇譚/ })).toBeVisible()
+    await page.getByRole('button', { name: 'SC001 車站', exact: true }).click()
+
+    const inspector = page.locator('.inspector')
+    const locationPicker = inspector.locator('.inspector-field').filter({ has: page.getByText('地點', { exact: true }) }).locator('.resource-link-picker')
+    await locationPicker.locator('.resource-link-toggle').click()
+    await locationPicker.getByPlaceholder('搜尋地點或區域').fill('祠堂')
+    await locationPicker.locator('.resource-link-options > button').filter({ hasText: '祠堂遺跡' }).click()
+    await expect(locationPicker.locator('.resource-link-chip')).toContainText('祠堂遺跡')
+
+    const characterPicker = inspector.locator('.inspector-field').filter({ has: page.getByText('登場人物', { exact: true }) }).locator('.resource-link-picker')
+    await characterPicker.locator('.resource-link-toggle').click()
+    await characterPicker.getByPlaceholder('搜尋角色或劇情定位').fill('房東')
+    await characterPicker.locator('.resource-link-options > button').filter({ hasText: '房東' }).click()
+    await characterPicker.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(characterPicker.locator('.resource-link-chip')).toContainText(['主角', '房東'])
+
+    await expect.poll(async () => {
+      const response = await request.get('http://127.0.0.1:8000/api/projects/project-yumachi/graph')
+      const current = (await response.json()).nodes.find((node: { id: string }) => node.id === 'node-sc001')
+      return { location_id: current.location_id, character_ids: current.character_ids }
+    }).toEqual({ location_id: 'location-ruins', character_ids: ['character-protagonist', 'character-landlord'] })
+
+    await page.locator('.icon-rail').getByRole('button', { name: '角色', exact: true }).click()
+    await page.locator('.reference-list > button').filter({ hasText: '房東' }).click()
+    const editorBox = await page.locator('.reference-editor').boundingBox()
+    expect(editorBox).not.toBeNull()
+    expect(editorBox!.y + editorBox!.height).toBeLessThanOrEqual(721)
+    await expect(page.locator('.reference-card-heading')).toBeVisible()
+    await expect(page.locator('.reference-usage')).toContainText('SC001')
+    await page.getByLabel('角色名稱').fill('房東（改名驗證）')
+    await page.locator('.reference-editor').getByRole('button', { name: '儲存', exact: true }).click()
+    await expect.poll(async () => {
+      const response = await request.get('http://127.0.0.1:8000/api/projects/project-yumachi/graph')
+      return (await response.json()).nodes.find((node: { id: string }) => node.id === 'node-sc001').characters
+    }).toContain('房東（改名驗證）')
+
+    await page.locator('.reference-usage button').filter({ hasText: 'SC001' }).click()
+    await expect(page.getByRole('main', { name: 'SC001 車站 完整編輯頁面' })).toBeVisible()
+    expect(pageErrors).toEqual([])
+  } finally {
+    await request.patch('http://127.0.0.1:8000/api/characters/character-landlord', { data: landlord })
+    await request.patch('http://127.0.0.1:8000/api/nodes/node-sc001', { data: originalNode })
+  }
+})
+
 test('switching nodes flushes the full-page document and preserves the canvas viewport', async ({ page, request }) => {
   const pageErrors = collectPageErrors(page)
   const documentText = `E2E 快速切換儲存驗證 ${Date.now()}`

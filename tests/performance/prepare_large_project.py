@@ -5,10 +5,15 @@ import hashlib
 import json
 import shutil
 import sqlite3
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from PIL import Image, ImageDraw
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+from backend.app.migrations import migrate_database
 
 
 PROJECT_ID = "project-performance"
@@ -56,7 +61,7 @@ def create_image_templates(project_dir: Path) -> tuple[list[Path], list[Path]]:
 
 def clear_project(connection: sqlite3.Connection) -> None:
     for table in (
-        "node_revisions", "attachments", "asset_usages", "assets", "variable_effects",
+        "node_revisions", "attachments", "asset_usages", "assets", "variable_effects", "node_characters",
         "script_blocks", "node_documents", "story_edges", "story_nodes", "chapters",
         "characters", "locations", "variables",
     ):
@@ -152,6 +157,14 @@ def seed_database(project_dir: Path) -> None:
             [(f"perf-location-{index + 1:02d}", PROJECT_ID, f"效能地點 {index + 1:02d}", f"區域 {index // 10 + 1}", "大型專案地點資料", "", "in_progress") for index in range(30)],
         )
         connection.executemany(
+            "UPDATE story_nodes SET location_id = ? WHERE id = ?",
+            [(f"perf-location-{index % 30 + 1:02d}", f"perf-node-{index + 1:04d}") for index in range(NODE_COUNT)],
+        )
+        connection.executemany(
+            "INSERT INTO node_characters (node_id, character_id, sort_order) VALUES (?, ?, ?)",
+            [(f"perf-node-{index + 1:04d}", f"perf-character-{index % 20 + 1:02d}", 1) for index in range(NODE_COUNT)],
+        )
+        connection.executemany(
             "INSERT INTO variables (id, project_id, name, data_type, initial_value, description) VALUES (?, ?, ?, ?, ?, ?)",
             [(f"perf-variable-{index + 1:02d}", PROJECT_ID, f"flag_{index + 1:02d}", "boolean", "false", "大型專案旗標") for index in range(20)],
         )
@@ -213,6 +226,7 @@ def main() -> None:
         shutil.rmtree(data_root)
     project_dir.parent.mkdir(parents=True)
     shutil.copytree(source, project_dir)
+    migrate_database(project_dir / "project.db")
     seed_database(project_dir)
     copy_asset_files(project_dir)
 

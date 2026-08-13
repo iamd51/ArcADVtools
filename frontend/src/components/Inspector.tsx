@@ -4,6 +4,7 @@ import { fetchAttachments, fetchCoverAnnotations, importAsset, removeAttachment,
 import { STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
 import { useStoryStore } from '../store'
 import type { NodeAttachment, StoryNodeData } from '../types'
+import { ResourceLinkPicker } from './ResourceLinkPicker'
 
 const AssetPicker = lazy(() => import('./AssetPicker').then((module) => ({ default: module.AssetPicker })))
 const ImageAnnotationEditor = lazy(() => import('./ImageAnnotationEditor').then((module) => ({ default: module.ImageAnnotationEditor })))
@@ -74,7 +75,7 @@ export function Inspector() {
     </aside>
   }
 
-  if (!node) {
+  if (!node || !graph) {
     return <aside className="inspector empty-inspector"><div className="inspector-title"><strong>節點屬性</strong></div><div><Link2 size={30} /><strong>尚未選取節點</strong><p>從路線圖或左側樹狀清單選擇一個節點。</p></div></aside>
   }
 
@@ -128,9 +129,9 @@ export function Inspector() {
           <Field label="狀態"><select value={node.status} onChange={(event) => change('status', event.target.value)}><option value="draft">草稿</option><option value="in_progress">進行中</option><option value="review">待確認</option><option value="final">已定稿</option></select></Field>
           <Field label="前置節點"><div className="token-field">{flow.prev.length ? flow.prev.map((item) => <button key={item.id} onClick={() => selectNode(item.id)}>{item.readable_id}　{item.title}</button>) : <span>無</span>}</div></Field>
           <Field label="下一節點"><div className="token-field">{flow.next.length ? flow.next.map((item) => <button key={item.id} onClick={() => selectNode(item.id)}>{item.readable_id}　{item.title}</button>) : <span>無</span>}</div></Field>
-          <Field label="地點"><input value={node.location} onChange={(event) => change('location', event.target.value)} placeholder="設定地點" /></Field>
+          <Field label="地點"><ResourceLinkPicker mode="single" items={graph.locations.map((item) => ({ id: item.id, name: item.name, meta: item.region }))} value={node.location_id ? [node.location_id] : []} placeholder="選擇地點" searchPlaceholder="搜尋地點或區域" onChange={(ids) => updateNode(node.id, { location_id: ids[0] ?? null })} /></Field>
           <Field label="時間"><input value={node.time} onChange={(event) => change('time', event.target.value)} placeholder="設定時間" /></Field>
-          <Field label="登場人物"><input value={node.characters} onChange={(event) => change('characters', event.target.value)} placeholder="以頓號分隔" /></Field>
+          <Field label="登場人物"><ResourceLinkPicker mode="multiple" items={graph.characters.map((item) => ({ id: item.id, name: item.name, meta: item.role }))} value={node.character_ids ?? []} placeholder="選擇登場角色" searchPlaceholder="搜尋角色或劇情定位" onChange={(character_ids) => updateNode(node.id, { character_ids })} /></Field>
           <Field label="劇情摘要" wide><textarea rows={3} value={node.summary} onChange={(event) => change('summary', event.target.value)} /></Field>
           <Field label="本段目的" wide><textarea rows={2} value={node.purpose} onChange={(event) => change('purpose', event.target.value)} /></Field>
           <Field label="開發備註" wide><textarea rows={2} value={node.developer_notes} onChange={(event) => change('developer_notes', event.target.value)} /></Field>

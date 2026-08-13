@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, BookOpen, Box, Check, ChevronDown, ChevronRight, Circle, FileClock, FileImage, Filter, Folder, FolderOpen, GitFork, MapPin, Pencil, Plus, Settings, Trash2, Users, Variable as VariableIcon, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Box, Check, ChevronDown, ChevronRight, Circle, FileClock, FileImage, Filter, Folder, FolderOpen, GitFork, MapPin, Pencil, Plus, Search, Settings, Trash2, Users, Variable as VariableIcon, X } from 'lucide-react'
 import { STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
 import { useStoryStore } from '../store'
 import type { RailSection } from '../store'
-import type { Character, Location, Variable } from '../types'
+import type { Character, Location, StoryNodeData, Variable } from '../types'
 import { BackupSettingsPanel } from './BackupSettingsPanel'
 import { InterfaceSettingsPanel } from './InterfaceSettingsPanel'
 
@@ -20,21 +20,36 @@ const railItems: Array<{ label: RailSection | '版本'; icon: typeof GitFork }> 
 type ResourceItem = Character | Location | Variable
 type ResourceField = { key: string; label: string; kind?: 'input' | 'textarea' | 'select'; options?: Array<{ value: string; label: string }> }
 
-function ResourcePanel({ items, icon: Icon, emptyText, fields, focusedId, onAdd, onSave, onDelete }: {
+function ResourcePanel({ items, icon: Icon, emptyText, fields, focusedId, nodes = [], usageLabel, onAdd, onSave, onDelete, onOpenNode }: {
   items: ResourceItem[]
   icon: typeof Users
   emptyText: string
   fields: ResourceField[]
   focusedId?: string | null
+  nodes?: StoryNodeData[]
+  usageLabel?: string
   onAdd: () => Promise<string | null>
   onSave: (item: ResourceItem) => Promise<void>
   onDelete: (id: string) => Promise<void>
+  onOpenNode?: (id: string) => void
 }) {
+  const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(items[0]?.id ?? null)
   const selected = items.find((item) => item.id === selectedId) ?? items[0] ?? null
   const [draft, setDraft] = useState<ResourceItem | null>(selected)
+  const filteredItems = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase('zh-TW')
+    if (!needle) return items
+    return items.filter((item) => Object.values(item).join(' ').toLocaleLowerCase('zh-TW').includes(needle))
+  }, [items, query])
+  const usageIds = draft && 'usage_node_ids' in draft && Array.isArray(draft.usage_node_ids) ? draft.usage_node_ids : []
+  const usageNodes = useMemo(() => {
+    if (!usageIds.length) return []
+    const idSet = new Set(usageIds)
+    return nodes.filter((node) => idSet.has(node.id)).sort((a, b) => a.readable_id.localeCompare(b.readable_id, 'zh-TW'))
+  }, [nodes, usageIds])
 
-  useEffect(() => { setDraft(selected) }, [selected?.id])
+  useEffect(() => { setDraft(selected) }, [selected])
   useEffect(() => { if (focusedId && items.some((item) => item.id === focusedId)) setSelectedId(focusedId) }, [focusedId, items])
 
   const add = async () => {
@@ -44,6 +59,7 @@ function ResourcePanel({ items, icon: Icon, emptyText, fields, focusedId, onAdd,
 
   const remove = async () => {
     if (!draft || !window.confirm(`確定刪除「${draft.name}」？`)) return
+    if (usageIds.length) return
     await onDelete(draft.id)
     setSelectedId(null)
   }
@@ -55,14 +71,17 @@ function ResourcePanel({ items, icon: Icon, emptyText, fields, focusedId, onAdd,
   return (
     <div className="reference-panel">
       <div className="reference-list">
-        {items.map((item) => (
+        <label className="reference-search"><Search size={13} /><input aria-label={`搜尋${emptyText.replace('尚無', '')}`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜尋名稱或資料內容" /></label>
+        {!filteredItems.length && <div className="reference-no-results">沒有符合「{query}」的資料</div>}
+        {filteredItems.map((item) => (
           <button key={item.id} className={selected?.id === item.id ? 'active' : ''} onClick={() => setSelectedId(item.id)}>
-            <Icon size={15} /><span><strong>{item.name}</strong><small>{'role' in item ? item.role || '尚未設定定位' : 'region' in item ? item.region || '尚未設定區域' : `${item.data_type} · ${item.initial_value}`}</small></span>
+            <span className="reference-avatar" aria-hidden="true">{item.name.slice(0, 1)}</span><span><strong>{item.name}</strong><small>{'role' in item ? item.role || '尚未設定定位' : 'region' in item ? item.region || '尚未設定區域' : `${item.data_type} · ${item.initial_value}`}</small></span>{'usage_count' in item && <em>{item.usage_count ?? 0}</em>}
           </button>
         ))}
       </div>
       {draft && (
         <form className="reference-editor" onSubmit={(event) => { event.preventDefault(); void onSave(draft) }}>
+          <div className="reference-card-heading"><span className="reference-card-avatar">{draft.name.slice(0, 1)}</span><div><strong>{draft.name}</strong><small>{'role' in draft ? draft.role || '尚未設定定位' : 'region' in draft ? draft.region || '尚未設定區域' : '專案變數'}</small></div></div>
           {fields.map((field) => (
             <label key={field.key}>{field.label}
               {field.kind === 'textarea' ? (
@@ -76,7 +95,9 @@ function ResourcePanel({ items, icon: Icon, emptyText, fields, focusedId, onAdd,
               )}
             </label>
           ))}
-          <div className="reference-actions"><button type="button" className="danger" onClick={() => void remove()}><Trash2 size={14} />刪除</button><button type="submit" className="small-primary"><Check size={14} />儲存</button></div>
+          {usageLabel && <section className="reference-usage"><header><strong>{usageLabel}</strong><span>{usageNodes.length} 個節點</span></header>{usageNodes.length ? <div>{usageNodes.map((node) => <button type="button" key={node.id} onClick={() => onOpenNode?.(node.id)}><span><strong>{node.readable_id}　{node.title}</strong><small>{node.summary || '尚未填寫摘要'}</small></span><ArrowUpRight size={13} /></button>)}</div> : <p>尚未關聯任何節點。</p>}</section>}
+          {usageIds.length > 0 && <p className="reference-delete-hint">若要刪除此資料，請先從上列節點解除關聯。</p>}
+          <div className="reference-actions"><button type="button" className="danger" disabled={usageIds.length > 0} title={usageIds.length ? '仍有節點使用此資料' : '刪除此資料'} onClick={() => void remove()}><Trash2 size={14} />刪除</button><button type="submit" className="small-primary"><Check size={14} />儲存</button></div>
         </form>
       )}
     </div>
@@ -147,8 +168,8 @@ export function LeftSidebar() {
 
   const renderPanel = () => {
     if (!graph) return <div className="empty-section"><strong>正在載入專案…</strong></div>
-    if (activeRail === '角色') return <ResourcePanel items={graph.characters} icon={Users} emptyText="尚無角色" focusedId={focusedResourceId} onAdd={addCharacter} onSave={(item) => editCharacter(item as Character)} onDelete={deleteCharacter} fields={[{ key: 'name', label: '角色名稱' }, { key: 'role', label: '劇情定位' }, { key: 'status', label: '狀態', kind: 'select', options: statusOptions }, { key: 'description', label: '角色簡介', kind: 'textarea' }, { key: 'notes', label: '開發備註', kind: 'textarea' }]} />
-    if (activeRail === '地點') return <ResourcePanel items={graph.locations} icon={MapPin} emptyText="尚無地點" focusedId={focusedResourceId} onAdd={addLocation} onSave={(item) => editLocation(item as Location)} onDelete={deleteLocation} fields={[{ key: 'name', label: '地點名稱' }, { key: 'region', label: '所屬區域' }, { key: 'status', label: '狀態', kind: 'select', options: statusOptions }, { key: 'description', label: '場景描述', kind: 'textarea' }, { key: 'notes', label: '開發備註', kind: 'textarea' }]} />
+    if (activeRail === '角色') return <ResourcePanel items={graph.characters} icon={Users} emptyText="尚無角色" focusedId={focusedResourceId} nodes={graph.nodes} usageLabel="出場節點" onOpenNode={openNodePage} onAdd={addCharacter} onSave={(item) => editCharacter(item as Character)} onDelete={deleteCharacter} fields={[{ key: 'name', label: '角色名稱' }, { key: 'role', label: '劇情定位' }, { key: 'status', label: '狀態', kind: 'select', options: statusOptions }, { key: 'description', label: '角色簡介', kind: 'textarea' }, { key: 'notes', label: '開發備註', kind: 'textarea' }]} />
+    if (activeRail === '地點') return <ResourcePanel items={graph.locations} icon={MapPin} emptyText="尚無地點" focusedId={focusedResourceId} nodes={graph.nodes} usageLabel="使用節點" onOpenNode={openNodePage} onAdd={addLocation} onSave={(item) => editLocation(item as Location)} onDelete={deleteLocation} fields={[{ key: 'name', label: '地點名稱' }, { key: 'region', label: '所屬區域' }, { key: 'status', label: '狀態', kind: 'select', options: statusOptions }, { key: 'description', label: '場景描述', kind: 'textarea' }, { key: 'notes', label: '開發備註', kind: 'textarea' }]} />
     if (activeRail === '變數') return <ResourcePanel items={graph.variables} icon={VariableIcon} emptyText="尚無變數" focusedId={focusedResourceId} onAdd={addVariable} onSave={(item) => editVariable(item as Variable)} onDelete={deleteVariable} fields={[{ key: 'name', label: '變數名稱' }, { key: 'data_type', label: '資料型態', kind: 'select', options: [{ value: 'boolean', label: '布林值' }, { value: 'integer', label: '整數' }, { value: 'string', label: '文字' }] }, { key: 'initial_value', label: '初始值' }, { key: 'description', label: '用途說明', kind: 'textarea' }]} />
     if (activeRail === '設定') return <div className="settings-panel"><InterfaceSettingsPanel /><BackupSettingsPanel /></div>
     if (activeRail !== '結構') return <div className="empty-section"><Box size={28} /><strong>{activeRail}</strong><p>這個資料區將在下一階段繼續擴充。</p></div>

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from .migrations import SCHEMA_REVISION, migrate_database, update_manifest_schema
 from .models import Chapter, Character, Location, Project, StoryEdge, StoryNode, Variable, VariableEffect
+from .resource_links import backfill_project_resource_links
 
 
 TEMPLATES = {
@@ -278,6 +279,8 @@ def seed_template(session: Session, project_id: str, name: str, template: str) -
     location_names = sorted({node.location.strip() for node in nodes if node.location.strip()})
     session.add_all([Character(id=f"character-{uuid.uuid4()}", project_id=project_id, name=value, role="", status="draft") for value in character_names])
     session.add_all([Location(id=f"location-{uuid.uuid4()}", project_id=project_id, name=value, region="", status="draft") for value in location_names])
+    session.flush()
+    backfill_project_resource_links(session, project_id)
     session.commit()
 
 

@@ -26,7 +26,9 @@ export interface StoryNodeData extends Record<string, unknown> {
   cover_url?: string
   position_x: number
   position_y: number
+  location_id?: string | null
   condition_expression?: string
+  character_ids?: string[]
 }
 
 export type StoryNodeViewData = StoryNodeData & { view_density?: GraphDensity }
@@ -79,6 +81,8 @@ export interface Character {
   description: string
   notes: string
   status: StoryStatus
+  usage_node_ids?: string[]
+  usage_count?: number
 }
 
 export interface Location {
@@ -88,6 +92,8 @@ export interface Location {
   description: string
   notes: string
   status: StoryStatus
+  usage_node_ids?: string[]
+  usage_count?: number
 }
 
 export interface ProjectGraph {

@@ -70,6 +70,29 @@ function persist(graph: ProjectGraph | null) {
   if (graph) localStorage.setItem('story-planner-graph', JSON.stringify(graph))
 }
 
+function refreshResourceUsage(graph: ProjectGraph, nodes = graph.nodes): ProjectGraph {
+  const characterUsage = new Map<string, string[]>()
+  const locationUsage = new Map<string, string[]>()
+  for (const node of nodes) {
+    for (const characterId of node.character_ids ?? []) {
+      const ids = characterUsage.get(characterId) ?? []
+      ids.push(node.id)
+      characterUsage.set(characterId, ids)
+    }
+    if (node.location_id) {
+      const ids = locationUsage.get(node.location_id) ?? []
+      ids.push(node.id)
+      locationUsage.set(node.location_id, ids)
+    }
+  }
+  return {
+    ...graph,
+    nodes,
+    characters: graph.characters.map((item) => ({ ...item, usage_node_ids: characterUsage.get(item.id) ?? [], usage_count: characterUsage.get(item.id)?.length ?? 0 })),
+    locations: graph.locations.map((item) => ({ ...item, usage_node_ids: locationUsage.get(item.id) ?? [], usage_count: locationUsage.get(item.id)?.length ?? 0 })),
+  }
+}
+
 function nextReadableId(nodes: StoryNodeData[], type: StoryNodeData['node_type']) {
   const prefix = getStoryNodeType(type).prefix
   const highest = nodes.reduce((max, node) => {
@@ -104,7 +127,9 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     graph.characters ??= []
     graph.locations ??= []
     graph.variable_effects ??= []
-    set({ graph, selectedNodeId: graph.nodes[1]?.id ?? graph.nodes[0]?.id ?? null, selectedEdgeId: null, workspaceView: 'canvas', nodePageReturnView: 'canvas', revisionTargetId: null, canvasViewport: null })
+    graph.nodes = graph.nodes.map((node) => ({ ...node, location_id: node.location_id ?? null, character_ids: node.character_ids ?? [] }))
+    const hydrated = refreshResourceUsage(graph)
+    set({ graph: hydrated, selectedNodeId: hydrated.nodes[1]?.id ?? hydrated.nodes[0]?.id ?? null, selectedEdgeId: null, workspaceView: 'canvas', nodePageReturnView: 'canvas', revisionTargetId: null, canvasViewport: null })
   },
   selectNode: (selectedNodeId) => set({ selectedNodeId, selectedEdgeId: null }),
   selectEdge: (selectedEdgeId) => set({ selectedEdgeId }),
@@ -123,7 +148,14 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   updateNode: (id, updates) => {
     const graph = get().graph
     if (!graph) return
-    const next = { ...graph, nodes: graph.nodes.map((node) => node.id === id ? { ...node, ...updates } : node) }
+    const normalizedUpdates = { ...updates }
+    if ('location_id' in updates) normalizedUpdates.location = graph.locations.find((item) => item.id === updates.location_id)?.name ?? ''
+    if ('character_ids' in updates) {
+      const names = new Map(graph.characters.map((item) => [item.id, item.name]))
+      normalizedUpdates.characters = (updates.character_ids ?? []).map((characterId) => names.get(characterId)).filter(Boolean).join('、')
+    }
+    const nodes = graph.nodes.map((node) => node.id === id ? { ...node, ...normalizedUpdates } : node)
+    const next = ('location_id' in updates || 'character_ids' in updates) ? refreshResourceUsage(graph, nodes) : { ...graph, nodes }
     set({ graph: next, saveStatus: 'saving' })
     persist(next)
     if (saveTimer) clearTimeout(saveTimer)
@@ -158,7 +190,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       id, chapter_id: graph.chapters[1]?.id ?? graph.chapters[0].id,
       readable_id: nextReadableId(graph.nodes, type),
       node_type: type, title: `未命名${getStoryNodeType(type).shortLabel}節點`, summary: '輸入本段劇情摘要。', purpose: '', status: 'draft',
-      location: '', time: '', characters: '', developer_notes: '', position_x: x, position_y: y,
+      location_id: null, location: '', time: '', character_ids: [], characters: '', developer_notes: '', position_x: x, position_y: y,
     }
     set({ graph: { ...graph, nodes: [...graph.nodes, node] }, selectedNodeId: id, saveStatus: 'saving' })
     persist(get().graph)
@@ -188,12 +220,12 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     const duplicateEffects = graph.variable_effects.filter((effect) => effect.node_id === source.id).map((effect, index) => ({
       ...effect, id: `effect-${crypto.randomUUID()}`, node_id: duplicate.id, sort_order: index + 1,
     }))
-    const next = { ...graph, nodes: [...graph.nodes, duplicate], variable_effects: [...graph.variable_effects, ...duplicateEffects] }
+    const next = refreshResourceUsage({ ...graph, variable_effects: [...graph.variable_effects, ...duplicateEffects] }, [...graph.nodes, duplicate])
     set({ graph: next, selectedNodeId: duplicate.id, selectedEdgeId: null, saveStatus: 'saving' })
     persist(next)
     try {
       const saved = await cloneNode(source.id, duplicate)
-      set((state) => ({ graph: state.graph ? { ...state.graph, nodes: state.graph.nodes.map((node) => node.id === duplicate.id ? saved : node) } : state.graph, saveStatus: 'saved' }))
+      set((state) => ({ graph: state.graph ? refreshResourceUsage(state.graph, state.graph.nodes.map((node) => node.id === duplicate.id ? saved : node)) : state.graph, saveStatus: 'saved' }))
     } catch {
       set({ graph, selectedNodeId: source.id, saveStatus: 'error' })
     }
@@ -221,12 +253,11 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     }
     if (!selectedNodeId) return
     if (saveTimer) clearTimeout(saveTimer)
-    const next = {
+    const next = refreshResourceUsage({
       ...graph,
-      nodes: graph.nodes.filter((node) => node.id !== selectedNodeId),
       edges: graph.edges.filter((edge) => edge.source_node_id !== selectedNodeId && edge.target_node_id !== selectedNodeId),
       variable_effects: graph.variable_effects.filter((effect) => effect.node_id !== selectedNodeId),
-    }
+    }, graph.nodes.filter((node) => node.id !== selectedNodeId))
     set({ graph: next, selectedNodeId: null, selectedEdgeId: null, workspaceView: 'canvas', saveStatus: 'saving' })
     persist(next)
     await removeNode(selectedNodeId)
@@ -275,10 +306,35 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     catch { set({ graph, saveStatus: 'error' }) }
   },
   addCharacter: async () => addReference(get, set, 'characters', { id: `character-${crypto.randomUUID()}`, name: '新角色', role: '', description: '', notes: '', status: 'draft' }, createCharacter),
-  editCharacter: async (item) => editReference(get, set, 'characters', item, updateCharacter),
+  editCharacter: async (item) => {
+    const graph = get().graph
+    if (!graph) return
+    const characters = graph.characters.map((row) => row.id === item.id ? item : row)
+    const names = new Map(characters.map((row) => [row.id, row.name]))
+    const nodes = graph.nodes.map((node) => (node.character_ids ?? []).includes(item.id)
+      ? { ...node, characters: (node.character_ids ?? []).map((id) => names.get(id)).filter(Boolean).join('、') }
+      : node)
+    const optimistic = refreshResourceUsage({ ...graph, characters }, nodes)
+    set({ graph: optimistic, saveStatus: 'saving' })
+    try {
+      const saved = await updateCharacter(item)
+      set((state) => ({ graph: state.graph ? { ...state.graph, characters: state.graph.characters.map((row) => row.id === saved.id ? saved : row) } : state.graph, saveStatus: 'saved' }))
+    } catch { set({ graph, saveStatus: 'error' }) }
+  },
   deleteCharacter: async (id) => deleteReference(get, set, 'characters', id, removeCharacter),
   addLocation: async () => addReference(get, set, 'locations', { id: `location-${crypto.randomUUID()}`, name: '新地點', region: '', description: '', notes: '', status: 'draft' }, createLocation),
-  editLocation: async (item) => editReference(get, set, 'locations', item, updateLocation),
+  editLocation: async (item) => {
+    const graph = get().graph
+    if (!graph) return
+    const locations = graph.locations.map((row) => row.id === item.id ? item : row)
+    const nodes = graph.nodes.map((node) => node.location_id === item.id ? { ...node, location: item.name } : node)
+    const optimistic = refreshResourceUsage({ ...graph, locations }, nodes)
+    set({ graph: optimistic, saveStatus: 'saving' })
+    try {
+      const saved = await updateLocation(item)
+      set((state) => ({ graph: state.graph ? { ...state.graph, locations: state.graph.locations.map((row) => row.id === saved.id ? saved : row) } : state.graph, saveStatus: 'saved' }))
+    } catch { set({ graph, saveStatus: 'error' }) }
+  },
   deleteLocation: async (id) => deleteReference(get, set, 'locations', id, removeLocation),
   addVariable: async () => addReference(get, set, 'variables', { id: `var-${crypto.randomUUID()}`, name: `variable_${(get().graph?.variables.length ?? 0) + 1}`, data_type: 'boolean', initial_value: 'false', description: '' }, createVariable),
   editVariable: async (item) => editReference(get, set, 'variables', item, updateVariable),

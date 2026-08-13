@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import Chapter, Character, Location, NodeDocument, Project, ScriptBlock, StoryEdge, StoryNode, Variable, VariableEffect
+from .resource_links import backfill_project_resource_links
 
 
 PROJECT_ID = "project-yumachi"
@@ -25,6 +26,8 @@ def seed_database(session: Session) -> None:
                 Location(id="location-ruins", project_id=PROJECT_ID, name="祠堂遺跡", region="幽町山區", description="搜索隊最後留下痕跡的地方。", status="draft"),
             ])
         seed_variable_effects(session)
+        session.flush()
+        backfill_project_resource_links(session, PROJECT_ID)
         session.commit()
         return
     session.add(Project(id=PROJECT_ID, name="幽町奇譚", description="雨夜抵達山間小鎮，追查一間民宿隱藏的真相。"))
@@ -81,6 +84,7 @@ def seed_database(session: Session) -> None:
         ("sb5", 5, "NARRATION", "", "房東微微一笑，表情難以捉摸。", "", "民宿房間_夜", "環境音", ""),
     ]
     session.add_all([ScriptBlock(id=i, node_id="node-sc002", sort_order=o, block_type=t, speaker=s, text=x, expression=e, background=b, sound=se, notes=n) for i, o, t, s, x, e, b, se, n in rows])
+    backfill_project_resource_links(session, PROJECT_ID)
     session.commit()
 
 
