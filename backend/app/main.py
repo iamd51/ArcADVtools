@@ -49,8 +49,9 @@ from .google_sheets import (
     sheets_api_request,
 )
 from .migrations import SCHEMA_REVISION, migrate_database, update_manifest_schema
-from .models import Attachment, Asset, AssetUsage, Chapter, Character, Location, NodeDocument, NodeRevision, Project, ScriptBlock, StoryEdge, StoryNode, Variable, VariableEffect, now_iso
+from .models import Attachment, Asset, AssetUsage, Chapter, Character, Location, NodeCharacter, NodeDocument, NodeRevision, Project, ScriptBlock, StoryEdge, StoryNode, Variable, VariableEffect, now_iso
 from .projects import create_project, delete_custom_template, list_project_templates, save_custom_template
+from .resource_links import parse_character_names
 from .seed import PROJECT_ID as SEED_PROJECT_ID, seed_database
 
 
@@ -79,7 +80,7 @@ BACKUPS_ROOT.mkdir(parents=True, exist_ok=True)
 FIGMA_PUBLISH_ROOT.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_BACKUP_SETTINGS = {"enabled": True, "interval_minutes": 10, "retention_count": 20}
-APP_VERSION = "0.1.6"
+APP_VERSION = "0.1.7"
 BACKUP_LOCK = threading.Lock()
 DESKTOP_SESSION_LOCK = threading.Lock()
 GOOGLE_OAUTH_LOCK = threading.Lock()
@@ -509,7 +510,7 @@ def dismiss_desktop_recovery() -> None:
         atomic_json_write(DESKTOP_SESSION_FILE, state)
 
 
-NODE_FIELDS = ["id", "chapter_id", "readable_id", "node_type", "title", "summary", "purpose", "status", "position_x", "position_y", "location", "time", "characters", "developer_notes", "cover_url", "condition_expression"]
+NODE_FIELDS = ["id", "chapter_id", "readable_id", "node_type", "title", "summary", "purpose", "status", "position_x", "position_y", "location_id", "location", "time", "characters", "developer_notes", "cover_url", "condition_expression"]
 NODE_TYPE_LABELS = {
     "scene": "普通劇情", "choice": "玩家選項", "condition": "條件判定",
     "battle": "戰鬥／關卡", "minigame": "小遊戲／互動", "cutscene": "過場演出",
@@ -532,6 +533,88 @@ def row_dict(row: Any, fields: list[str]) -> dict[str, Any]:
     return {field: getattr(row, field) for field in fields}
 
 
+def node_character_ids(session: Session, node_id: str) -> list[str]:
+    return list(session.scalars(
+        select(NodeCharacter.character_id)
+        .where(NodeCharacter.node_id == node_id)
+        .order_by(NodeCharacter.sort_order, NodeCharacter.character_id)
+    ))
+
+
+def node_payload(session: Session, node: StoryNode, character_ids: list[str] | None = None) -> dict[str, Any]:
+    return {**row_dict(node, NODE_FIELDS), "character_ids": character_ids if character_ids is not None else node_character_ids(session, node.id)}
+
+
+def reference_payload(item: Character | Location, usage_node_ids: list[str] | None = None) -> dict[str, Any]:
+    fields = CHARACTER_FIELDS if isinstance(item, Character) else LOCATION_FIELDS
+    node_ids = usage_node_ids or []
+    return {**row_dict(item, fields), "usage_node_ids": node_ids, "usage_count": len(node_ids)}
+
+
+def node_project_id(session: Session, node: StoryNode) -> str:
+    chapter = session.get(Chapter, node.chapter_id)
+    if not chapter:
+        raise HTTPException(400, "Node chapter is missing")
+    return chapter.project_id
+
+
+def replace_node_character_links(session: Session, node: StoryNode, character_ids: list[str], project_id: str) -> None:
+    normalized: list[str] = []
+    characters: list[Character] = []
+    for raw_id in character_ids:
+        character_id = str(raw_id).strip()
+        if not character_id or character_id in normalized:
+            continue
+        character = session.get(Character, character_id)
+        if not character or character.project_id != project_id:
+            raise HTTPException(400, "Node references an invalid project character")
+        normalized.append(character_id)
+        characters.append(character)
+    for link in session.scalars(select(NodeCharacter).where(NodeCharacter.node_id == node.id)):
+        session.delete(link)
+    session.flush()
+    session.add_all([
+        NodeCharacter(node_id=node.id, character_id=character.id, sort_order=index + 1)
+        for index, character in enumerate(characters)
+    ])
+    node.characters = "、".join(character.name for character in characters)
+
+
+def apply_node_resource_links(session: Session, node: StoryNode, payload: dict[str, Any]) -> None:
+    project_id = node_project_id(session, node)
+    if "location_id" in payload:
+        location_id = str(payload.get("location_id") or "").strip()
+        if location_id:
+            location = session.get(Location, location_id)
+            if not location or location.project_id != project_id:
+                raise HTTPException(400, "Node references an invalid project location")
+            node.location_id = location.id
+            node.location = location.name
+        else:
+            node.location_id = None
+            node.location = ""
+    elif "location" in payload:
+        node.location = str(payload.get("location") or "").strip()
+        location = session.scalar(select(Location).where(Location.project_id == project_id, Location.name == node.location)) if node.location else None
+        node.location_id = location.id if location else None
+
+    if "character_ids" in payload:
+        raw_ids = payload.get("character_ids")
+        if not isinstance(raw_ids, list):
+            raise HTTPException(400, "character_ids must be a list")
+        replace_node_character_links(session, node, raw_ids, project_id)
+    elif "characters" in payload:
+        node.characters = str(payload.get("characters") or "").strip()
+        names = parse_character_names(node.characters)
+        character_by_name = {
+            item.name: item.id
+            for item in session.scalars(select(Character).where(Character.project_id == project_id, Character.name.in_(names)))
+        } if names else {}
+        replace_node_character_links(session, node, [character_by_name[name] for name in names if name in character_by_name], project_id)
+        if any(name not in character_by_name for name in names):
+            node.characters = "、".join(names)
+
+
 def node_snapshot(session: Session, node_id: str) -> dict[str, Any]:
     node = session.get(StoryNode, node_id)
     if not node:
@@ -540,7 +623,7 @@ def node_snapshot(session: Session, node_id: str) -> dict[str, Any]:
     blocks = session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node_id).order_by(ScriptBlock.sort_order)).all()
     effects = session.scalars(select(VariableEffect).where(VariableEffect.node_id == node_id).order_by(VariableEffect.sort_order)).all()
     return {
-        "node": row_dict(node, NODE_FIELDS),
+        "node": node_payload(session, node),
         "document": {
             "node_id": node_id,
             "tiptap_json": json.loads(document.tiptap_json) if document else {"type": "doc", "content": []},
@@ -619,8 +702,9 @@ def apply_node_snapshot(session: Session, node_id: str, snapshot: dict[str, Any]
     if not session.get(Chapter, target_chapter):
         raise HTTPException(409, "Revision references a chapter that no longer exists")
     for field in NODE_FIELDS:
-        if field != "id" and field in node_values:
+        if field not in {"id", "location_id", "location", "characters"} and field in node_values:
             setattr(node, field, node_values[field])
+    apply_node_resource_links(session, node, node_values)
 
     document_values = snapshot.get("document", {})
     document = session.get(NodeDocument, node_id)
@@ -665,15 +749,31 @@ def graph_data(session: Session, project_id: str | None = None) -> dict[str, Any
     edges = list(session.scalars(select(StoryEdge).where(StoryEdge.source_node_id.in_(node_ids)))) if node_ids else []
     variables = list(session.scalars(select(Variable).where(Variable.project_id == project_id)))
     variable_effects = list(session.scalars(select(VariableEffect).where(VariableEffect.node_id.in_(node_ids)).order_by(VariableEffect.node_id, VariableEffect.sort_order))) if node_ids else []
+    characters = list(session.scalars(select(Character).where(Character.project_id == project_id).order_by(Character.name)))
+    locations = list(session.scalars(select(Location).where(Location.project_id == project_id).order_by(Location.name)))
+    character_links = session.execute(
+        select(NodeCharacter.node_id, NodeCharacter.character_id)
+        .where(NodeCharacter.node_id.in_(node_ids))
+        .order_by(NodeCharacter.node_id, NodeCharacter.sort_order, NodeCharacter.character_id)
+    ).all() if node_ids else []
+    node_character_map: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
+    character_usage_map: dict[str, list[str]] = {character.id: [] for character in characters}
+    for node_id, character_id in character_links:
+        node_character_map.setdefault(node_id, []).append(character_id)
+        character_usage_map.setdefault(character_id, []).append(node_id)
+    location_usage_map: dict[str, list[str]] = {location.id: [] for location in locations}
+    for node in nodes:
+        if node.location_id:
+            location_usage_map.setdefault(node.location_id, []).append(node.id)
     return {
         "project": {"id": project.id, "name": project.name, "description": project.description, "updated_at": project.updated_at},
         "chapters": [row_dict(item, CHAPTER_FIELDS) for item in chapters],
-        "nodes": [row_dict(item, NODE_FIELDS) for item in nodes],
+        "nodes": [node_payload(session, item, node_character_map.get(item.id, [])) for item in nodes],
         "edges": [row_dict(item, EDGE_FIELDS) for item in edges],
         "variables": [row_dict(item, VARIABLE_FIELDS) for item in variables],
         "variable_effects": [row_dict(item, VARIABLE_EFFECT_FIELDS) for item in variable_effects],
-        "characters": [row_dict(item, CHARACTER_FIELDS) for item in session.scalars(select(Character).where(Character.project_id == project_id).order_by(Character.name))],
-        "locations": [row_dict(item, LOCATION_FIELDS) for item in session.scalars(select(Location).where(Location.project_id == project_id).order_by(Location.name))],
+        "characters": [reference_payload(item, character_usage_map.get(item.id, [])) for item in characters],
+        "locations": [reference_payload(item, location_usage_map.get(item.id, [])) for item in locations],
     }
 
 
@@ -1106,7 +1206,9 @@ def create_reference(project_id: str, payload: dict[str, Any], model: type, fiel
         values["status"] = values.get("status") or "draft"
         item = model(id=str(payload.get("id") or f"{prefix}-{uuid.uuid4()}"), project_id=project_id, name=name, **values)
         session.add(item)
-    return row_dict(item, fields)
+        session.flush()
+        result = reference_payload(item) if model in {Character, Location} else row_dict(item, fields)
+    return result
 
 
 def update_reference(item_id: str, payload: dict[str, Any], model: type, fields: list[str]) -> dict[str, Any]:
@@ -1114,6 +1216,7 @@ def update_reference(item_id: str, payload: dict[str, Any], model: type, fields:
         item = session.get(model, item_id)
         if not item:
             raise HTTPException(404, "Item not found")
+        previous_name = item.name
         if "name" in payload:
             name = str(payload["name"]).strip()
             if not name:
@@ -1123,7 +1226,25 @@ def update_reference(item_id: str, payload: dict[str, Any], model: type, fields:
         for field in fields:
             if field not in ("id", "name") and field in payload:
                 setattr(item, field, str(payload[field]))
-    return row_dict(item, fields)
+        usage_node_ids: list[str] = []
+        if model is Character:
+            usage_node_ids = list(session.scalars(
+                select(NodeCharacter.node_id)
+                .where(NodeCharacter.character_id == item.id)
+                .order_by(NodeCharacter.node_id)
+            ))
+            if item.name != previous_name and usage_node_ids:
+                for node in session.scalars(select(StoryNode).where(StoryNode.id.in_(usage_node_ids))):
+                    names = parse_character_names(node.characters)
+                    node.characters = "、".join(item.name if name == previous_name else name for name in names)
+        elif model is Location:
+            linked_nodes = list(session.scalars(select(StoryNode).where(StoryNode.location_id == item.id).order_by(StoryNode.id)))
+            usage_node_ids = [node.id for node in linked_nodes]
+            if item.name != previous_name:
+                for node in linked_nodes:
+                    node.location = item.name
+        result = reference_payload(item, usage_node_ids) if model in {Character, Location} else row_dict(item, fields)
+    return result
 
 
 def remove_reference(item_id: str, model: type) -> dict[str, bool]:
@@ -1131,6 +1252,10 @@ def remove_reference(item_id: str, model: type) -> dict[str, bool]:
         item = session.get(model, item_id)
         if not item:
             raise HTTPException(404, "Item not found")
+        if model is Character and session.scalar(select(NodeCharacter.node_id).where(NodeCharacter.character_id == item_id).limit(1)):
+            raise HTTPException(409, "Character is still linked to story nodes")
+        if model is Location and session.scalar(select(StoryNode.id).where(StoryNode.location_id == item_id).limit(1)):
+            raise HTTPException(409, "Location is still linked to story nodes")
         session.delete(item)
     return {"ok": True}
 
@@ -1168,15 +1293,19 @@ def delete_location(item_id: str) -> dict[str, bool]:
 @app.post("/api/projects/{project_id}/nodes")
 def post_node(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     with SessionLocal.begin() as session:
-        if not session.get(Chapter, payload.get("chapter_id")):
+        chapter = session.get(Chapter, payload.get("chapter_id"))
+        if not chapter or chapter.project_id != project_id:
             raise HTTPException(400, "Invalid chapter")
         if payload.get("node_type", "scene") not in ALLOWED_NODE_TYPES:
             raise HTTPException(400, "Invalid node type")
-        values = {field: payload.get(field) for field in NODE_FIELDS if field in payload}
+        values = {field: payload.get(field) for field in NODE_FIELDS if field in payload and field not in {"location_id", "location", "characters"}}
         node = StoryNode(**values)
         session.add(node)
+        session.flush()
+        apply_node_resource_links(session, node, payload)
         record_node_revision(session, node.id, "節點已建立")
-    return row_dict(node, NODE_FIELDS)
+        result = node_payload(session, node)
+    return result
 
 
 @app.post("/api/nodes/{node_id}/duplicate")
@@ -1196,6 +1325,10 @@ def duplicate_node(node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         })
         duplicate = StoryNode(**values)
         session.add(duplicate)
+        session.flush()
+
+        source_character_ids = node_character_ids(session, source.id)
+        replace_node_character_links(session, duplicate, source_character_ids, node_project_id(session, duplicate))
 
         document = session.get(NodeDocument, node_id)
         if document:
@@ -1228,8 +1361,9 @@ def duplicate_node(node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
             ))
 
         record_node_revision(session, duplicate.id, "由其他節點建立副本")
+        result = node_payload(session, duplicate)
 
-    return row_dict(duplicate, NODE_FIELDS)
+    return result
 
 
 @app.patch("/api/nodes/{node_id}")
@@ -1241,16 +1375,21 @@ def patch_node(node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         if "node_type" in payload and payload["node_type"] not in ALLOWED_NODE_TYPES:
             raise HTTPException(400, "Invalid node type")
         before = {field: getattr(node, field) for field in NODE_FIELDS if field != "id"}
+        before_character_ids = node_character_ids(session, node_id)
         for field in NODE_FIELDS:
-            if field != "id" and field in payload:
+            if field not in {"id", "location_id", "location", "characters"} and field in payload:
                 setattr(node, field, payload[field] if payload[field] is not None else "")
+        apply_node_resource_links(session, node, payload)
         changed_fields = {field for field, value in before.items() if getattr(node, field) != value}
+        if node_character_ids(session, node_id) != before_character_ids:
+            changed_fields.add("character_ids")
         if changed_fields and not changed_fields.issubset({"position_x", "position_y"}):
             record_node_revision(session, node_id, "節點屬性已更新")
         project = session.scalar(select(Project).join(Chapter, Project.id == Chapter.project_id).where(Chapter.id == node.chapter_id))
         if project:
             project.updated_at = now_iso()
-    return row_dict(node, NODE_FIELDS)
+        result = node_payload(session, node)
+    return result
 
 
 @app.delete("/api/nodes/{node_id}")
@@ -1266,6 +1405,8 @@ def delete_node(node_id: str) -> dict[str, bool]:
             session.delete(block)
         for effect in session.scalars(select(VariableEffect).where(VariableEffect.node_id == node_id)):
             session.delete(effect)
+        for link in session.scalars(select(NodeCharacter).where(NodeCharacter.node_id == node_id)):
+            session.delete(link)
         document = session.get(NodeDocument, node_id)
         if document:
             session.delete(document)

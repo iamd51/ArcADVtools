@@ -46,7 +46,7 @@ try {
     $figmaReady = $figmaLatest.format -eq 'arcadv-figma-publish' -and
         $figmaLatest.revision -eq $figmaPublish.revision -and
         $figmaLatest.nodes.Count -eq $figmaPublish.node_count
-    $variableEffectsReady = $health.schema_revision -eq '0004_asset_annotations' -and $graph.variable_effects.Count -ge 3
+    $variableEffectsReady = $health.schema_revision -eq '0005_node_resource_links' -and $graph.variable_effects.Count -ge 3
     $backupReady = $backupSettings.enabled -and $backupSnapshot.created -and $backupHistory.Count -ge 1
     if ($page.StatusCode -ne 200 -or $scriptStatus -ne 200 -or $styleStatus -ne 200 -or -not $sampleExists -or -not $figmaReady -or -not $variableEffectsReady -or -not $backupReady) {
         throw '封裝程式未完整提供首頁、靜態資源、示範專案、旗標效果、備份中心或 Figma 發佈資料。'

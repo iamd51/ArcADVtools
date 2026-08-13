@@ -10,13 +10,13 @@ from sqlalchemy import create_engine, inspect, text
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_ROOT = ROOT / "backend" / "migrations"
-SCHEMA_REVISION = "0004_asset_annotations"
-SCHEMA_VERSION = 4
+SCHEMA_REVISION = "0005_node_resource_links"
+SCHEMA_VERSION = 5
 REQUIRED_TABLES = {
     "projects", "chapters", "story_nodes", "story_edges", "node_documents", "script_blocks",
     "variables", "characters", "locations", "assets", "asset_usages", "attachments",
 }
-FINAL_REQUIRED_TABLES = REQUIRED_TABLES | {"variable_effects", "node_revisions"}
+FINAL_REQUIRED_TABLES = REQUIRED_TABLES | {"variable_effects", "node_revisions", "node_characters"}
 
 
 def migration_config(database_path: Path) -> Config:
@@ -59,7 +59,7 @@ def migrate_database(database_path: Path) -> str:
                 asset_columns = {column["name"] for column in inspect(engine).get_columns("assets")}
             finally:
                 engine.dispose()
-            command.stamp(config, SCHEMA_REVISION if "annotation_json" in asset_columns else "0003_node_revisions", purge=True)
+            command.stamp(config, "0004_asset_annotations" if "annotation_json" in asset_columns else "0003_node_revisions", purge=True)
             command.upgrade(config, "head")
         else:
             legacy_revision = "0002_variable_effects" if "variable_effects" in tables else "0001_initial"

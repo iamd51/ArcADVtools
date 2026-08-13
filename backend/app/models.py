@@ -47,6 +47,7 @@ class StoryNode(Base):
     status: Mapped[str] = mapped_column(String, default="draft")
     position_x: Mapped[int] = mapped_column(Integer, default=0)
     position_y: Mapped[int] = mapped_column(Integer, default=0)
+    location_id: Mapped[str | None] = mapped_column(ForeignKey("locations.id", ondelete="RESTRICT"), index=True, nullable=True)
     location: Mapped[str] = mapped_column(String, default="")
     time: Mapped[str] = mapped_column(String, default="")
     characters: Mapped[str] = mapped_column(String, default="")
@@ -143,6 +144,14 @@ class Location(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     notes: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String, default="draft")
+
+
+class NodeCharacter(Base):
+    __tablename__ = "node_characters"
+    __table_args__ = (UniqueConstraint("node_id", "character_id", name="uq_node_characters_node_character"),)
+    node_id: Mapped[str] = mapped_column(ForeignKey("story_nodes.id", ondelete="CASCADE"), primary_key=True)
+    character_id: Mapped[str] = mapped_column(ForeignKey("characters.id", ondelete="RESTRICT"), primary_key=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class Asset(Base):

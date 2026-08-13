@@ -1,6 +1,6 @@
 # Google Sheets 發佈設定
 
-ArcNote v0.1.6 支援把目前專案單向發佈到 Google Sheets。本機 `.storyproject` 是唯一主資料；試算表用於檢視、交付與人工註記，不會反向寫回專案。
+ArcNote v0.1.7 支援把目前專案單向發佈到 Google Sheets。本機 `.storyproject` 是唯一主資料；試算表用於檢視、交付與人工註記，不會反向寫回專案。
 
 ## 第一次設定
 

@@ -24,7 +24,7 @@ assert client.post("/api/projects/project-yumachi/open").status_code == 200
 def test_health_and_seed_graph():
     health = client.get("/api/health").json()
     assert health["status"] == "ok"
-    assert health["version"] == "0.1.6"
+    assert health["version"] == "0.1.7"
     assert health["schema_revision"] == SCHEMA_REVISION
     response = client.get("/api/projects/project-yumachi/graph")
     assert response.status_code == 200
@@ -43,9 +43,45 @@ def test_migration_upgrades_existing_schema_with_latest_tables(tmp_path):
     connection = sqlite3.connect(database)
     try:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert {"variable_effects", "node_revisions"}.issubset(tables)
+        assert {"variable_effects", "node_revisions", "node_characters"}.issubset(tables)
         asset_columns = {row[1] for row in connection.execute("PRAGMA table_info(assets)")}
         assert "annotation_json" in asset_columns
+        node_columns = {row[1] for row in connection.execute("PRAGMA table_info(story_nodes)")}
+        assert "location_id" in node_columns
+    finally:
+        connection.close()
+
+
+def test_resource_link_migration_preserves_existing_node_children(tmp_path):
+    database = tmp_path / "resource-link-preservation.db"
+    config = migration_config(database)
+    command.upgrade(config, "0004_asset_annotations")
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, ?)", ("p1", "舊專案", "", "zh-TW", "{}", "now", "now"))
+        connection.execute("INSERT INTO chapters VALUES (?, ?, ?, ?, ?, ?)", ("c1", "p1", "第一章", "", 0, "draft"))
+        node_values = ("n1", "c1", "SC001", "scene", "舊節點", "摘要", "", "draft", 0, 0, "舊地點", "夜", "舊角色", "", "", "")
+        connection.execute("INSERT INTO story_nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", node_values)
+        connection.execute("INSERT INTO story_nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", ("n2", "c1", "SC002", "scene", "下一節", "", "", "draft", 100, 0, "未登錄地點", "", "未登錄角色", "", "", ""))
+        connection.execute("INSERT INTO story_edges VALUES (?, ?, ?, ?, ?, ?)", ("e1", "n1", "n2", "", "normal", ""))
+        connection.execute("INSERT INTO node_documents VALUES (?, ?, ?, ?)", ("n1", '{"type":"doc","content":[]}', "舊正文", "now"))
+        connection.execute("INSERT INTO characters VALUES (?, ?, ?, ?, ?, ?, ?)", ("char1", "p1", "舊角色", "主角", "", "", "draft"))
+        connection.execute("INSERT INTO locations VALUES (?, ?, ?, ?, ?, ?, ?)", ("loc1", "p1", "舊地點", "舊區域", "", "", "draft"))
+        connection.commit()
+    finally:
+        connection.close()
+
+    assert migrate_database(database) == SCHEMA_REVISION
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM story_edges").fetchone()[0] == 1
+        assert connection.execute("SELECT plain_text FROM node_documents WHERE node_id = 'n1'").fetchone()[0] == "舊正文"
+        assert connection.execute("SELECT location_id FROM story_nodes WHERE id = 'n1'").fetchone()[0] == "loc1"
+        assert connection.execute("SELECT character_id FROM node_characters WHERE node_id = 'n1'").fetchone()[0] == "char1"
+        unmatched = connection.execute("SELECT location, characters, location_id FROM story_nodes WHERE id = 'n2'").fetchone()
+        assert unmatched == ("未登錄地點", "未登錄角色", None)
+        assert connection.execute("SELECT COUNT(*) FROM node_characters WHERE node_id = 'n2'").fetchone()[0] == 0
     finally:
         connection.close()
 
@@ -89,6 +125,27 @@ def test_migration_recovers_unstamped_version_three_database(tmp_path):
     try:
         connection.execute("DROP TABLE alembic_version")
         connection.commit()
+    finally:
+        connection.close()
+
+
+def test_migration_recovers_unstamped_version_four_database(tmp_path):
+    database = tmp_path / "unstamped-version-four.db"
+    config = migration_config(database)
+    command.upgrade(config, "0004_asset_annotations")
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("DROP TABLE alembic_version")
+        connection.commit()
+    finally:
+        connection.close()
+    assert migrate_database(database) == SCHEMA_REVISION
+    connection = sqlite3.connect(database)
+    try:
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        node_columns = {row[1] for row in connection.execute("PRAGMA table_info(story_nodes)")}
+        assert "node_characters" in tables
+        assert "location_id" in node_columns
     finally:
         connection.close()
     assert migrate_database(database) == SCHEMA_REVISION
@@ -504,6 +561,45 @@ def test_story_reference_crud_and_chapter_protection():
     assert client.patch(f"/api/chapters/{chapter_id}", json={"title": "測試章節（改）"}).json()["title"] == "測試章節（改）"
     assert client.delete(f"/api/chapters/{chapter_id}").status_code == 200
     assert client.delete("/api/chapters/chapter-1").status_code == 409
+
+
+def test_node_resource_links_rename_usage_duplicate_and_delete_protection():
+    graph = client.get("/api/projects/project-yumachi/graph").json()
+    original = next(item for item in graph["nodes"] if item["id"] == "node-sc001")
+    character_id = "character-link-test"
+    location_id = "location-link-test"
+    client.delete(f"/api/characters/{character_id}")
+    client.delete(f"/api/locations/{location_id}")
+    assert client.post("/api/projects/project-yumachi/characters", json={"id": character_id, "name": "測試嚮導", "role": "關鍵配角"}).status_code == 200
+    assert client.post("/api/projects/project-yumachi/locations", json={"id": location_id, "name": "測試密室", "region": "地下區域"}).status_code == 200
+
+    linked = client.patch("/api/nodes/node-sc001", json={"character_ids": [character_id, "character-protagonist"], "location_id": location_id})
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["character_ids"] == [character_id, "character-protagonist"]
+    assert linked.json()["characters"] == "測試嚮導、主角"
+    assert (linked.json()["location_id"], linked.json()["location"]) == (location_id, "測試密室")
+
+    renamed_character = client.patch(f"/api/characters/{character_id}", json={"name": "改名嚮導"})
+    renamed_location = client.patch(f"/api/locations/{location_id}", json={"name": "改名密室"})
+    assert renamed_character.json()["usage_node_ids"] == ["node-sc001"]
+    assert renamed_location.json()["usage_node_ids"] == ["node-sc001"]
+    refreshed = next(item for item in client.get("/api/projects/project-yumachi/graph").json()["nodes"] if item["id"] == "node-sc001")
+    assert refreshed["characters"] == "改名嚮導、主角"
+    assert refreshed["location"] == "改名密室"
+    assert client.delete(f"/api/characters/{character_id}").status_code == 409
+    assert client.delete(f"/api/locations/{location_id}").status_code == 409
+
+    duplicate_id = "node-resource-link-duplicate"
+    client.delete(f"/api/nodes/{duplicate_id}")
+    duplicated = client.post("/api/nodes/node-sc001/duplicate", json={"id": duplicate_id, "readable_id": "SC996", "title": "關聯副本"})
+    assert duplicated.status_code == 200, duplicated.text
+    assert duplicated.json()["character_ids"] == [character_id, "character-protagonist"]
+    assert duplicated.json()["location_id"] == location_id
+    assert client.delete(f"/api/nodes/{duplicate_id}").status_code == 200
+
+    assert client.patch("/api/nodes/node-sc001", json=original).status_code == 200
+    assert client.delete(f"/api/characters/{character_id}").status_code == 200
+    assert client.delete(f"/api/locations/{location_id}").status_code == 200
 
 
 def test_variable_effects_round_trip_validation_copy_and_delete_protection():
