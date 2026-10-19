@@ -333,6 +333,9 @@ export interface MermaidImportNode {
   shape: string
   classes: string[]
   developer_notes: string
+  character_names?: string[]
+  time?: string
+  location_name?: string
   position_x?: number
   position_y?: number
 }
@@ -349,19 +352,29 @@ export interface MermaidImportDiagram {
   title: string
   direction: 'RIGHT' | 'DOWN'
   include: boolean
+  summary?: string
   nodes: MermaidImportNode[]
   edges: MermaidImportEdge[]
   warnings: string[]
 }
 
+export type StoryImportFormat = 'auto' | 'mermaid' | 'outline'
+
 export interface MermaidImportPlan {
+  format: Exclude<StoryImportFormat, 'auto'>
   diagrams: MermaidImportDiagram[]
   warnings: string[]
+  connect_chapters: boolean
+  create_missing_characters?: boolean
+  missing_characters: string[]
+  matched_character_count: number
+  missing_locations: string[]
 }
 
 export interface MermaidImportResult {
   chapter_ids: string[]
   node_ids: string[]
   edge_count: number
+  character_ids: string[]
   backup_id?: string
 }

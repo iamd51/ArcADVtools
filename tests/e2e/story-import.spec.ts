@@ -28,7 +28,7 @@ async function screenshot(page: Page, name: string) {
 async function fetchGraph(page: Page) {
   return page.evaluate(async () => {
     const health = await (await fetch('/api/health')).json() as { project: string }
-    return (await fetch(`/api/projects/${health.project}/graph`)).json() as Promise<{ nodes: { id: string; title: string; chapter_id: string; node_type: string; position_x: number; position_y: number }[]; chapters: { id: string; title: string }[]; edges: { source_node_id: string; edge_type: string }[] }>
+    return (await fetch(`/api/projects/${health.project}/graph`)).json() as Promise<{ nodes: { id: string; title: string; chapter_id: string; node_type: string; position_x: number; position_y: number; character_ids: string[]; time: string }[]; chapters: { id: string; title: string }[]; edges: { source_node_id: string; edge_type: string }[]; characters: { id: string; name: string }[] }>
   })
 }
 
@@ -45,11 +45,12 @@ test('Mermaid flowcharts from Notion become laid-out chapters, and auto layout c
   expect(toolbar && controls && toolbar.x + toolbar.width <= controls.x).toBeTruthy()
 
   await page.locator('.new-node-wrap').getByRole('button', { name: '新增節點' }).click()
-  await page.getByRole('button', { name: /從 Mermaid 流程圖匯入/ }).click()
-  const dialog = page.getByRole('dialog', { name: '從 Mermaid 流程圖產生路線圖' })
-  await dialog.getByLabel('流程圖內容').fill(NOTION_PAGE)
+  await page.getByRole('button', { name: /從規劃匯入/ }).click()
+  const dialog = page.getByRole('dialog', { name: '從規劃產生路線圖' })
+  await dialog.getByLabel('規劃內容').fill(NOTION_PAGE)
   await screenshot(page, '01-import-source')
   await dialog.getByRole('button', { name: '解析並預覽' }).click()
+  await expect(dialog.getByText(/Mermaid 流程圖/).first()).toBeVisible()
   await expect(dialog.getByText(/將建立\s*2\s*個章節/)).toBeVisible()
   await dialog.getByRole('button', { name: '檢查節點' }).first().click()
   await expect(dialog.getByLabel('取得鑰匙？ 的節點類型')).toHaveValue('condition')
@@ -89,5 +90,54 @@ test('Mermaid flowcharts from Notion become laid-out chapters, and auto layout c
   await page.getByRole('button', { name: '自動排版' }).click()
   await page.getByRole('button', { name: '復原上次排版' }).click()
   await expect.poll(async () => JSON.stringify((await fetchGraph(page)).nodes.map((node) => [node.id, node.position_x, node.position_y]))).toBe(JSON.stringify(after.nodes.map((node) => [node.id, node.position_x, node.position_y])))
+  expect(errors).toEqual([])
+})
+
+const OUTLINE_PAGE = `## 第 1 章：怪事
+**登場角色：** 主角、新角色乙
+### 1-1 委託上門
+**本節登場角色：** 主角、新角色乙
+**時間：** 深夜
+新角色乙說：「公司出事了。」
+### 1-2 藥鋪遇襲
+**本節登場角色：** 主角
+**戰鬥敵人：** 躁動的怪異
+（戰鬥）
+## 第 2 章：追查
+### 2-1 線索
+主角整理線索。
+`
+
+test('a chapter outline becomes linked scenes and battles with new character cards', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：/ })).toBeVisible()
+  const before = await fetchGraph(page)
+  await page.locator('.new-node-wrap').getByRole('button', { name: '新增節點' }).click()
+  await page.getByRole('button', { name: /從規劃匯入/ }).click()
+  const dialog = page.getByRole('dialog', { name: '從規劃產生路線圖' })
+  await dialog.getByRole('radio', { name: '章節大綱' }).click()
+  await dialog.getByLabel('規劃內容').fill(OUTLINE_PAGE)
+  await dialog.getByRole('button', { name: '解析並預覽' }).click()
+  await expect(dialog.getByText(/將建立\s*2\s*個章節、\s*4\s*個節點、\s*3\s*條連線/)).toBeVisible()
+  const createCards = dialog.getByRole('checkbox', { name: /位新角色建立角色卡/ })
+  await expect(createCards).toBeChecked()
+  await expect(dialog.getByText(/新角色乙/).first()).toBeVisible()
+  await screenshot(page, '06-outline-preview')
+  await dialog.getByRole('button', { name: '匯入 4 個節點' }).click()
+  await expect(dialog).toBeHidden()
+
+  const after = await fetchGraph(page)
+  const card = after.characters.find((item) => item.name === '新角色乙')
+  expect(card).toBeTruthy()
+  const scene = after.nodes.find((node) => node.title === '1-1 委託上門')!
+  expect(scene.character_ids).toContain(card!.id)
+  expect(scene.time).toBe('深夜')
+  expect(after.nodes.find((node) => node.title === '戰鬥：躁動的怪異')?.node_type).toBe('battle')
+  expect(after.nodes.length - before.nodes.length).toBe(4)
+  await expect(page.locator('.react-flow__node').filter({ hasText: '委託上門' })).toBeInViewport()
+  await screenshot(page, '07-outline-canvas')
   expect(errors).toEqual([])
 })

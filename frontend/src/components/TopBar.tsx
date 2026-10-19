@@ -7,7 +7,7 @@ import type { RailSection } from '../store'
 import type { SearchResult, SearchResultKind } from '../types'
 import { ProjectManager } from './ProjectManager'
 
-const MermaidImportDialog = lazy(() => import('./MermaidImportDialog').then((module) => ({ default: module.MermaidImportDialog })))
+const StoryImportDialog = lazy(() => import('./StoryImportDialog').then((module) => ({ default: module.StoryImportDialog })))
 const GoogleSheetsPublishDialog = lazy(() => import('./GoogleSheetsPublishDialog').then((module) => ({ default: module.GoogleSheetsPublishDialog })))
 
 const searchKindLabels: Record<SearchResultKind, string> = {
@@ -156,7 +156,7 @@ export function TopBar() {
         {newMenuOpen && (
           <div className="dropdown-menu new-node-menu">
             {STORY_NODE_TYPE_OPTIONS.map((item) => <button key={item.value} onClick={() => { void addNode(item.value); setNewMenuOpen(false) }}><i style={{ background: item.color }} /><span><strong>{item.label}</strong><small>{item.description}</small></span></button>)}
-            <button className="new-node-import" onClick={() => { setImportOpen(true); setNewMenuOpen(false) }}><GitBranchPlus size={16} /><span><strong>從 Mermaid 流程圖匯入…</strong><small>貼上 Notion 規劃，自動產生節點、連線並排版</small></span></button>
+            <button className="new-node-import" onClick={() => { setImportOpen(true); setNewMenuOpen(false) }}><GitBranchPlus size={16} /><span><strong>從規劃匯入…</strong><small>貼上章節大綱或 Mermaid 流程圖，自動產生節點、連線並排版</small></span></button>
           </div>
         )}
       </div>
@@ -188,7 +188,7 @@ export function TopBar() {
         <time>{new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}</time>
       </div>
       {figmaNotice && <div className={`figma-publish-notice ${figmaNotice.error ? 'error' : ''}`} role="status" aria-live="polite"><FigmaMark size={16} /><span>{figmaNotice.message}</span><button title="關閉通知" onClick={() => setFigmaNotice(null)}><X size={14} /></button></div>}
-      {importOpen && graph && <Suspense fallback={null}><MermaidImportDialog graph={graph} onBeforeImport={forceSave} onClose={() => setImportOpen(false)} onImported={async (result) => {
+      {importOpen && graph && <Suspense fallback={null}><StoryImportDialog graph={graph} onBeforeImport={forceSave} onClose={() => setImportOpen(false)} onImported={async (result) => {
         await loadGraph()
         if (result.node_ids[0]) selectNode(result.node_ids[0])
         requestCanvasFocus(result.node_ids)
