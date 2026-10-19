@@ -53,7 +53,7 @@ from .models import Attachment, Asset, AssetUsage, Chapter, Character, Location,
 from .projects import create_project, delete_custom_template, list_project_templates, save_custom_template
 from .resource_links import parse_character_names
 from .seed import PROJECT_ID as SEED_PROJECT_ID, seed_database
-from .story_import import MermaidParseError, parse_mermaid_document
+from .story_import import MermaidParseError, parse_story_document
 
 
 BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])).resolve()
@@ -1499,14 +1499,30 @@ def put_node_positions(project_id: str, payload: dict[str, Any]) -> dict[str, An
     return {"updated": len(positions)}
 
 
-@app.post("/api/projects/{project_id}/imports/mermaid/preview")
-def preview_mermaid_import(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    with SessionLocal() as session:
-        require_project(session, project_id)
+@app.post("/api/projects/{project_id}/imports/preview")
+def preview_story_import(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Parse Mermaid flowcharts or a chapter outline into an import plan without writing anything."""
     try:
-        return parse_mermaid_document(str(payload.get("text") or ""), str(payload.get("title") or "Mermaid 匯入"))
+        plan = parse_story_document(
+            str(payload.get("text") or ""), str(payload.get("title") or "匯入的劇情"), str(payload.get("format") or "auto"),
+        )
     except MermaidParseError as exc:
         raise HTTPException(422, str(exc)) from exc
+    with SessionLocal() as session:
+        require_project(session, project_id)
+        known_characters = set(session.scalars(select(Character.name).where(Character.project_id == project_id)))
+        known_locations = set(session.scalars(select(Location.name).where(Location.project_id == project_id)))
+    wanted = [name for diagram in plan["diagrams"] for node in diagram["nodes"] for name in node.get("character_names", [])]
+    places = [node.get("location_name", "") for diagram in plan["diagrams"] for node in diagram["nodes"]]
+    plan["missing_characters"] = [name for name in dict.fromkeys(wanted) if name not in known_characters]
+    plan["matched_character_count"] = len({name for name in wanted if name in known_characters})
+    plan["missing_locations"] = [name for name in dict.fromkeys(places) if name and name not in known_locations]
+    return plan
+
+
+@app.post("/api/projects/{project_id}/imports/mermaid/preview")
+def preview_mermaid_import(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return preview_story_import(project_id, {**payload, "format": "mermaid"})
 
 
 def validated_import_diagrams(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1542,11 +1558,17 @@ def validated_import_diagrams(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 y = round(float(node.get("position_y", (index // 6) * 180)))
             except (TypeError, ValueError) as exc:
                 raise HTTPException(400, "Invalid node position") from exc
+            raw_names = node.get("character_names") or []
+            if not isinstance(raw_names, list):
+                raise HTTPException(400, "character_names must be a list")
             clean_nodes.append({
                 "key": key, "node_type": node_type, "position_x": x, "position_y": y,
                 "title": str(node.get("title") or key).strip()[:200] or key,
                 "summary": str(node.get("summary") or "")[:4000],
                 "developer_notes": str(node.get("developer_notes") or "")[:4000],
+                "character_names": list(dict.fromkeys(str(name).strip()[:60] for name in raw_names[:40] if str(name).strip())),
+                "time": str(node.get("time") or "").strip()[:120],
+                "location_name": str(node.get("location_name") or "").strip()[:120],
             })
         clean_edges: list[dict[str, str]] = []
         for edge in edges:
@@ -1560,7 +1582,7 @@ def validated_import_diagrams(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 raise HTTPException(400, f"Invalid edge type: {edge_type}")
             clean_edges.append({"source": source, "target": target, "edge_type": edge_type, "label": str(edge.get("label") or "")[:200]})
         total_nodes += len(clean_nodes)
-        result.append({"title": title, "nodes": clean_nodes, "edges": clean_edges})
+        result.append({"title": title, "summary": str(diagram.get("summary") or "")[:4000], "nodes": clean_nodes, "edges": clean_edges})
     if not result:
         raise HTTPException(400, "沒有勾選任何要匯入的流程圖")
     if total_nodes > 1500:
@@ -1580,10 +1602,20 @@ def next_readable_ids(existing: list[str]) -> dict[str, int]:
 
 @app.post("/api/projects/{project_id}/imports/mermaid")
 def commit_mermaid_import(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return commit_story_import(project_id, {**payload, "format": "mermaid"})
+
+
+@app.post("/api/projects/{project_id}/imports")
+def commit_story_import(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Write a confirmed import plan: new chapters, nodes, links and (optionally) missing character cards."""
     diagrams = validated_import_diagrams(payload)
+    source = "大綱" if payload.get("format") == "outline" else "Mermaid 流程圖"
+    connect_chapters = bool(payload.get("connect_chapters"))
+    create_missing_characters = bool(payload.get("create_missing_characters"))
     with SessionLocal() as session:
         require_project(session, project_id)
     backup = create_project_backup(project_id, "pre_import", force=True)
+    created_characters: list[str] = []
     created_chapters: list[str] = []
     created_nodes: list[str] = []
     edge_count = 0
@@ -1593,37 +1625,65 @@ def commit_mermaid_import(project_id: str, payload: dict[str, Any]) -> dict[str,
         ))
         counters = next_readable_ids(existing_ids)
         sort_order = max(session.scalars(select(Chapter.sort_order).where(Chapter.project_id == project_id)).all(), default=-1)
+        character_ids = {item.name: item.id for item in session.scalars(select(Character).where(Character.project_id == project_id))}
+        location_by_name = {item.name: item for item in session.scalars(select(Location).where(Location.project_id == project_id))}
+        if create_missing_characters:
+            for name in dict.fromkeys(name for diagram in diagrams for node in diagram["nodes"] for name in node["character_names"]):
+                if name not in character_ids:
+                    character = Character(id=f"character-{uuid.uuid4()}", project_id=project_id, name=name, role="", description="", notes=f"由{source}匯入建立", status="draft")
+                    session.add(character)
+                    character_ids[name] = character.id
+                    created_characters.append(character.id)
+            session.flush()
+        chapter_ends: list[tuple[str, str]] = []
         for diagram in diagrams:
             sort_order += 1
-            chapter = Chapter(id=f"chapter-{uuid.uuid4()}", project_id=project_id, title=diagram["title"], summary="由 Mermaid 流程圖匯入", sort_order=sort_order, status="draft")
+            chapter = Chapter(id=f"chapter-{uuid.uuid4()}", project_id=project_id, title=diagram["title"], summary=diagram["summary"] or f"由{source}匯入", sort_order=sort_order, status="draft")
             session.add(chapter)
             created_chapters.append(chapter.id)
             node_ids: dict[str, str] = {}
             for item in diagram["nodes"]:
                 prefix = NODE_TYPE_PREFIXES[item["node_type"]]
                 counters[prefix] = counters.get(prefix, 0) + 1
+                location = location_by_name.get(item["location_name"])
                 node = StoryNode(
                     id=f"node-{uuid.uuid4()}", chapter_id=chapter.id, readable_id=f"{prefix}{counters[prefix]:03d}",
                     node_type=item["node_type"], title=item["title"], summary=item["summary"], purpose="", status="draft",
-                    position_x=item["position_x"], position_y=item["position_y"], location_id=None, location="", time="",
+                    position_x=item["position_x"], position_y=item["position_y"], location_id=location.id if location else None,
+                    location=location.name if location else item["location_name"], time=item["time"],
                     characters="", developer_notes=item["developer_notes"], cover_url="", condition_expression="",
                 )
                 session.add(node)
+                session.flush()
+                names = item["character_names"]
+                linked = [character_ids[name] for name in names if name in character_ids]
+                if linked:
+                    replace_node_character_links(session, node, linked, project_id)
+                if len(linked) != len(names):
+                    node.characters = "、".join(names)
                 node_ids[item["key"]] = node.id
                 created_nodes.append(node.id)
             session.flush()
             for node_id in node_ids.values():
-                record_node_revision(session, node_id, "由 Mermaid 流程圖匯入建立")
+                record_node_revision(session, node_id, f"由{source}匯入建立")
+            chapter_ends.append((node_ids[diagram["nodes"][0]["key"]], node_ids[diagram["nodes"][-1]["key"]]))
             for edge in diagram["edges"]:
                 session.add(StoryEdge(
                     id=f"edge-{uuid.uuid4()}", source_node_id=node_ids[edge["source"]], target_node_id=node_ids[edge["target"]],
                     label=edge["label"], edge_type=edge["edge_type"], condition_expression="",
                 ))
                 edge_count += 1
+        if connect_chapters:
+            for (_, previous_end), (next_start, _) in zip(chapter_ends, chapter_ends[1:]):
+                session.add(StoryEdge(id=f"edge-{uuid.uuid4()}", source_node_id=previous_end, target_node_id=next_start, label="", edge_type="normal", condition_expression=""))
+                edge_count += 1
         project = session.get(Project, project_id)
         if project:
             project.updated_at = now_iso()
-    return {"chapter_ids": created_chapters, "node_ids": created_nodes, "edge_count": edge_count, "backup_id": backup.get("id")}
+    return {
+        "chapter_ids": created_chapters, "node_ids": created_nodes, "edge_count": edge_count,
+        "character_ids": created_characters, "backup_id": backup.get("id"),
+    }
 
 
 @app.get("/api/nodes/{node_id}/document")

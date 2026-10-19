@@ -386,3 +386,227 @@ def parse_mermaid_document(text: str, fallback_title: str = "Mermaid 匯入") ->
     if total > MAX_IMPORT_NODES:
         raise MermaidParseError(f"一次最多匯入 {MAX_IMPORT_NODES} 個節點，目前有 {total} 個。")
     return {"diagrams": diagrams, "warnings": warnings}
+
+
+# ---------------------------------------------------------------------------
+# Chapter outlines: ``## 第 76 章`` → chapter, ``### 76-1 小節`` → scene node.
+# ---------------------------------------------------------------------------
+
+MD_HEADING_RE = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t#]*$")
+FIELD_RE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*([^*_:：\n]{1,16}?)\s*[:：]\s*(?:\*\*|__)?\s*(?:[:：]\s*)?(.*)$")
+BATTLE_MARK_RE = re.compile(r"^[（(]\s*戰鬥\s*[）)]$|^【\s*戰鬥\s*】$")
+RULE_RE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
+PAREN_RE = re.compile(r"[（(][^（）()]*[）)]")
+SECTION_CHARACTER_FIELDS = {"本節登場角色", "登場角色", "出場角色", "登場人物", "出場人物", "角色"}
+CHAPTER_CHARACTER_FIELDS = {"登場角色", "出場角色", "登場人物", "出場人物"}
+ENEMY_FIELDS = {"戰鬥敵人", "敵人", "戰鬥", "Boss", "BOSS"}
+LOCATION_FIELDS = {"主要場景", "場景", "地點"}
+# Unbolded ``標籤：值`` lines count as fields only for these labels, so dialogue such as ``她說：……`` stays in the summary.
+KNOWN_FIELDS = SECTION_CHARACTER_FIELDS | CHAPTER_CHARACTER_FIELDS | ENEMY_FIELDS | LOCATION_FIELDS | {"時間", "目的", "備註", "演出", "BGM", "音樂"}
+
+
+def split_names(value: str) -> list[str]:
+    """Split a name list on 、，,；; while keeping text inside parentheses together."""
+    names: list[str] = []
+    depth = 0
+    current: list[str] = []
+    for char in value:
+        if char in "（(":
+            depth += 1
+        elif char in "）)":
+            depth = max(0, depth - 1)
+        if depth == 0 and char in "、,，;；/／":
+            names.append("".join(current))
+            current = []
+            continue
+        current.append(char)
+    names.append("".join(current))
+    return [name.strip(" \t*_。.") for name in names if name.strip(" \t*_。.")]
+
+
+def base_name(value: str) -> str:
+    """``皇甫玲（通訊）`` → ``皇甫玲``; the remark is kept separately as a note."""
+    return PAREN_RE.sub("", value).strip()
+
+
+def plain_inline(value: str) -> str:
+    text = re.sub(r"\*\*|__|`", "", value)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    return html.unescape(text).strip()
+
+
+@dataclass
+class OutlineSection:
+    title: str
+    characters: list[str] = field(default_factory=list)
+    paragraphs: list[str] = field(default_factory=list)
+    fields: list[tuple[str, str]] = field(default_factory=list)
+    enemies: str = ""
+    battle: bool = False
+    time: str = ""
+    location: str = ""
+
+
+@dataclass
+class OutlineChapter:
+    title: str
+    intro: list[str] = field(default_factory=list)
+    fields: list[tuple[str, str]] = field(default_factory=list)
+    sections: list[OutlineSection] = field(default_factory=list)
+
+
+def heading_levels(lines: list[str]) -> tuple[int | None, int]:
+    levels = [len(match.group(1)) for line in lines if (match := MD_HEADING_RE.match(line))]
+    distinct = sorted(set(levels))
+    if not distinct:
+        raise MermaidParseError("找不到章節標題。章節大綱請用 ## 標示章節、### 標示小節。")
+    # A single top-level heading is the page title, not a chapter.
+    if len(distinct) >= 2 and levels.count(distinct[0]) == 1 and len(distinct) >= 3:
+        distinct = distinct[1:]
+    elif len(distinct) == 2 and levels.count(distinct[0]) == 1 and distinct[0] == 1:
+        return None, distinct[1]
+    if len(distinct) == 1:
+        return None, distinct[0]
+    return distinct[0], distinct[1]
+
+
+def parse_outline(text: str, fallback_title: str) -> list[OutlineChapter]:
+    lines = text.replace("\r\n", "\n").split("\n")
+    # Fenced code is never outline content.
+    cleaned: list[str] = []
+    in_fence = False
+    for line in lines:
+        if re.match(r"^\s*(```|~~~)", line):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            cleaned.append(line)
+    chapter_level, section_level = heading_levels(cleaned)
+    chapters: list[OutlineChapter] = []
+    chapter: OutlineChapter | None = None
+    section: OutlineSection | None = None
+    for raw in cleaned:
+        heading = MD_HEADING_RE.match(raw)
+        if heading:
+            level, title = len(heading.group(1)), plain_inline(heading.group(2))
+            if chapter_level is not None and level == chapter_level:
+                chapter = OutlineChapter(title=title)
+                chapters.append(chapter)
+                section = None
+            elif level == section_level:
+                if chapter is None:
+                    chapter = OutlineChapter(title=fallback_title)
+                    chapters.append(chapter)
+                section = OutlineSection(title=title)
+                chapter.sections.append(section)
+            elif section is not None:
+                section.paragraphs.append(title)
+            continue
+        line = raw.strip()
+        if not line or RULE_RE.match(line) or line.startswith("<"):
+            continue
+        line = re.sub(r"^>\s?", "", line)
+        if BATTLE_MARK_RE.match(line):
+            if section is not None:
+                section.battle = True
+            continue
+        target_fields = section.fields if section is not None else (chapter.fields if chapter is not None else None)
+        field_match = FIELD_RE.match(line)
+        bold_label = bool(re.match(r"^(?:[-*+]\s+)?(\*\*|__)", line))
+        if field_match and target_fields is not None and len(field_match.group(1)) <= 12 and (
+            bold_label or plain_inline(field_match.group(1)) in KNOWN_FIELDS
+        ):
+            label, value = plain_inline(field_match.group(1)), plain_inline(field_match.group(2))
+            if section is not None and label in SECTION_CHARACTER_FIELDS:
+                section.characters = split_names(value)
+                continue
+            if section is not None and label == "時間":
+                section.time = value
+                continue
+            if section is not None and label in LOCATION_FIELDS and value:
+                places = split_names(value)
+                section.location = base_name(places[0]) if places else ""
+                if len(places) > 1:
+                    target_fields.append((label, value))
+                continue
+            if section is not None and label in ENEMY_FIELDS:
+                section.enemies = value
+                section.battle = True
+                continue
+            target_fields.append((label, value))
+            continue
+        content = plain_inline(re.sub(r"^[-*+]\s+", "", line))
+        if not content:
+            continue
+        if section is not None:
+            section.paragraphs.append(content)
+        elif chapter is not None:
+            chapter.intro.append(content)
+    return [item for item in chapters if item.sections or item.intro]
+
+
+def outline_plan(text: str, fallback_title: str) -> dict[str, Any]:
+    chapters = parse_outline(text, fallback_title)
+    if not chapters:
+        raise MermaidParseError("找不到可匯入的章節或小節。")
+    diagrams: list[dict[str, Any]] = []
+    for index, chapter in enumerate(chapters):
+        chapter_cast = next((split_names(value) for label, value in chapter.fields if label in CHAPTER_CHARACTER_FIELDS), [])
+        sections = chapter.sections or [OutlineSection(title=chapter.title, paragraphs=chapter.intro, characters=chapter_cast)]
+        nodes: list[dict[str, Any]] = []
+        edges: list[dict[str, Any]] = []
+        warnings: list[str] = []
+        previous_key = ""
+        for number, section in enumerate(sections, start=1):
+            key = f"S{number}"
+            names = [base_name(name) for name in section.characters]
+            remarks = [name for name in section.characters if base_name(name) != name]
+            notes = [f"大綱匯入：{chapter.title} · {section.title}"]
+            notes += [f"{label}：{value}" for label, value in section.fields if value]
+            if remarks:
+                notes.append(f"登場備註：{'、'.join(remarks)}")
+            title = section.title[:120] or f"第 {number} 節"
+            nodes.append({
+                "key": key, "title": title, "summary": "\n".join(section.paragraphs)[:4000], "node_type": "scene",
+                "shape": "outline", "classes": [], "developer_notes": "\n".join(notes),
+                "character_names": list(dict.fromkeys(name for name in names if name)),
+                "time": section.time[:120], "location_name": section.location[:120],
+            })
+            if previous_key:
+                edges.append({"source": previous_key, "target": key, "label": "", "edge_type": "normal"})
+            previous_key = key
+            if section.battle:
+                battle_key = f"{key}B"
+                enemies = section.enemies or "（未填寫敵人）"
+                nodes.append({
+                    "key": battle_key, "title": f"戰鬥：{enemies}"[:60], "summary": enemies, "node_type": "battle",
+                    "shape": "outline", "classes": [], "developer_notes": f"大綱匯入：{chapter.title} · {section.title} 的戰鬥",
+                    "character_names": list(dict.fromkeys(name for name in names if name)),
+                    "time": section.time[:120], "location_name": section.location[:120],
+                })
+                edges.append({"source": key, "target": battle_key, "label": "", "edge_type": "normal"})
+                previous_key = battle_key
+                if not section.enemies:
+                    warnings.append(f"{section.title} 標記了戰鬥但沒有寫戰鬥敵人。")
+        summary_parts = chapter.intro + [f"{label}：{value}" for label, value in chapter.fields if value]
+        diagrams.append({
+            "index": index, "title": chapter.title[:120], "direction": "RIGHT", "include": True,
+            "summary": "\n".join(summary_parts)[:4000], "nodes": nodes, "edges": edges, "warnings": warnings,
+        })
+    total = sum(len(diagram["nodes"]) for diagram in diagrams)
+    if total > MAX_IMPORT_NODES:
+        raise MermaidParseError(f"一次最多匯入 {MAX_IMPORT_NODES} 個節點，目前有 {total} 個。")
+    return {"format": "outline", "diagrams": diagrams, "warnings": [], "connect_chapters": True}
+
+
+def parse_story_document(text: str, fallback_title: str = "匯入的劇情", source_format: str = "auto") -> dict[str, Any]:
+    """Pick the right parser. ``auto`` prefers Mermaid when the text contains a flowchart."""
+    if len(text) > MAX_IMPORT_TEXT:
+        raise MermaidParseError("內容過長，請分批匯入。")
+    if source_format not in {"auto", "mermaid", "outline"}:
+        raise MermaidParseError("不支援的匯入格式。")
+    if source_format == "mermaid" or (source_format == "auto" and extract_mermaid_sources(text, fallback_title)):
+        plan = parse_mermaid_document(text, fallback_title)
+        return {"format": "mermaid", "connect_chapters": False, **plan}
+    return outline_plan(text, fallback_title)

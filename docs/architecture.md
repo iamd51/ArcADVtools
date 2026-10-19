@@ -40,7 +40,8 @@
 
 ## 匯入與自動排版
 
-- `backend/app/story_import.py` 是不碰資料庫的純解析器：從 Markdown（含 Notion 匯出）找出 ` ```mermaid ` 區塊，或直接讀取 `flowchart`／`graph` 原始碼，轉成「章節 → 節點 → 連線」的匯入計畫，並推斷節點與連線類型。
+- `backend/app/story_import.py` 是不碰資料庫的純解析器：從 Markdown（含 Notion 匯出）找出 ` ```mermaid ` 區塊，或直接讀取 `flowchart`／`graph` 原始碼；沒有流程圖時改讀章節大綱（`##` 章、`###` 節、粗體欄位、「（戰鬥）」標記）。兩種格式都轉成同一種「章節 → 節點 → 連線」匯入計畫，節點可附帶登場角色名稱、時間與地點。
+- `POST /api/projects/{id}/imports/preview` 依格式（auto／mermaid／outline）解析，並比對專案中缺少的角色與地點卡；`POST /api/projects/{id}/imports` 寫入計畫，可選擇建立缺少的角色卡、以章節首尾連線串接各章。舊的 `/imports/mermaid` 端點保留為固定 Mermaid 格式的別名。
 - `POST /api/projects/{id}/imports/mermaid/preview` 只回傳計畫；前端讓使用者勾選流程圖、改章名與節點類型，再以 ELK 計算座標，`POST /api/projects/{id}/imports/mermaid` 重新驗證整份計畫後，在單一 transaction 中建立新章節、節點（含首個版本快照）與連線。寫入前先建立 `pre_import` 專案備份。
 - 可讀編號沿用既有前綴（SC、CH、IF…），接續專案中各前綴的最大號碼，避免與既有節點重複。
 - 連線新增 `reference`（關聯／待確認）類型，對應 Mermaid 虛線；流程檢查略過此類連線，HTML 匯出以淺灰虛線呈現。

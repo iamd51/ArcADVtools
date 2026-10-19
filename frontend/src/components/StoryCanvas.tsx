@@ -110,6 +110,8 @@ export function StoryCanvas() {
   const requestCanvasFocus = useStoryStore((state) => state.requestCanvasFocus)
   const [pendingFit, setPendingFit] = useState(false)
   const shellRef = useRef<HTMLElement>(null)
+  // Only fit on first mount; later fits are explicit, so a reload of the graph cannot override a requested focus.
+  const [initialFit] = useState(() => !canvasViewport)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance<Node<StoryNodeViewData>, Edge> | null>(null)
 
@@ -184,26 +186,24 @@ export function StoryCanvas() {
     return () => observer.disconnect()
   }, [])
 
-  // Fit the view only after React Flow has received the new positions.
+  // Fit the view once React Flow has rendered and measured the target cards.
   useEffect(() => {
-    if (!flowInstance || !nodes.length) return
-    if (canvasFocusRequest) {
-      const wanted = new Set(canvasFocusRequest)
-      const targets = nodes.filter((node) => wanted.has(node.id))
-      if (!targets.length) return
-      const frame = requestAnimationFrame(() => {
-        void flowInstance.fitView({ nodes: targets, padding: 0.12, minZoom: 0.2, maxZoom: 1, duration: 400 })
-        requestCanvasFocus(null)
-      })
-      return () => cancelAnimationFrame(frame)
+    if (!flowInstance || (!canvasFocusRequest && !pendingFit)) return
+    const wanted = canvasFocusRequest ? new Set(canvasFocusRequest) : null
+    const targetIds = nodes.filter((node) => !wanted || wanted.has(node.id)).map((node) => node.id)
+    if (!targetIds.length) return
+    let frame = 0
+    let attempts = 0
+    const tryFit = () => {
+      attempts += 1
+      const ready = targetIds.every((id) => flowInstance.getInternalNode(id)?.measured?.width)
+      if (!ready && attempts < 90) { frame = requestAnimationFrame(tryFit); return }
+      void flowInstance.fitView({ nodes: targetIds.map((id) => ({ id })), padding: wanted ? 0.12 : 0.08, minZoom: 0.2, maxZoom: 1, duration: 400 })
+      if (wanted) requestCanvasFocus(null)
+      else setPendingFit(false)
     }
-    if (pendingFit) {
-      const frame = requestAnimationFrame(() => {
-        void flowInstance.fitView({ nodes, padding: 0.08, minZoom: 0.2, maxZoom: 1, duration: 400 })
-        setPendingFit(false)
-      })
-      return () => cancelAnimationFrame(frame)
-    }
+    frame = requestAnimationFrame(tryFit)
+    return () => cancelAnimationFrame(frame)
   }, [canvasFocusRequest, flowInstance, nodes, pendingFit, requestCanvasFocus])
 
   const onNodesChange = useCallback((changes: NodeChange<Node<StoryNodeViewData>>[]) => {
@@ -244,7 +244,6 @@ export function StoryCanvas() {
     setLayoutError('')
     try {
       const chapterOrder = new Map(graph.chapters.map((chapter) => [chapter.id, chapter.sort_order]))
-      const measured = new Map(nodes.map((node) => [node.id, node.measured]))
       const targets = [...filteredGraphNodes].sort((left, right) => (chapterOrder.get(left.chapter_id) ?? 0) - (chapterOrder.get(right.chapter_id) ?? 0))
       const previous = new Map(targets.map((node) => [node.id, { x: node.position_x, y: node.position_y }]))
       const origin = {
@@ -253,7 +252,7 @@ export function StoryCanvas() {
       }
       const positions = await computeLayout(
         targets.map((node) => {
-          const size = measured.get(node.id)
+          const size = flowInstance?.getInternalNode(node.id)?.measured
           return {
             id: node.id,
             group: layoutByChapter ? node.chapter_id : undefined,
@@ -382,7 +381,7 @@ export function StoryCanvas() {
         selectionMode={SelectionMode.Partial}
         onMoveEnd={(_, viewport) => setCanvasViewport(viewport)}
         defaultViewport={canvasViewport ?? { x: 0, y: 0, zoom: 1 }}
-        fitView={!canvasViewport}
+        fitView={initialFit}
         fitViewOptions={{ padding: 0.06, minZoom: 0.6, maxZoom: 1 }}
         zoomOnDoubleClick={false}
         minZoom={0.2}

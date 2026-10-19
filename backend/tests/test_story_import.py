@@ -130,3 +130,96 @@ def test_mermaid_import_preview_commit_validation_and_bulk_positions():
     for node_id in result["node_ids"]:
         assert client.delete(f"/api/nodes/{node_id}").status_code == 200
     assert client.delete(f"/api/chapters/{result['chapter_ids'][0]}").status_code == 200
+
+
+OUTLINE_MARKDOWN = """# 咒術篇大綱
+
+> 施工版說明，不屬於任何章節。
+
+## 第 1 章：怪事
+**登場角色：** 主角、測試角色甲、皇甫玲（通訊）
+**主要場景：** 事務所、藥鋪
+### 1-1 委託上門
+**本節登場角色：** 主角、測試角色甲
+**時間：** 深夜
+**地點：** 事務所
+測試角色甲說：「公司出事了。」
+兩人決定分頭調查。
+### 1-2 藥鋪遇襲
+**本節登場角色：** 主角、梁九槐（南洋降頭師，暫名）
+怪異包圍藥鋪。
+**戰鬥敵人：** 躁動的怪異、受控的怪異
+（戰鬥）
+---
+## 第 2 章：追查
+### 2-1 線索
+**本節登場角色：** 主角
+主角整理線索。
+"""
+
+
+def test_outline_parser_builds_scenes_battles_and_cast():
+    from backend.app.story_import import parse_story_document
+
+    plan = parse_story_document(OUTLINE_MARKDOWN)
+    assert plan["format"] == "outline" and plan["connect_chapters"] is True
+    first, second = plan["diagrams"]
+    assert first["title"] == "第 1 章：怪事" and "主要場景：事務所、藥鋪" in first["summary"]
+    nodes = {node["key"]: node for node in first["nodes"]}
+    assert [node["key"] for node in first["nodes"]] == ["S1", "S2", "S2B"]
+    assert nodes["S1"]["title"] == "1-1 委託上門"
+    assert nodes["S1"]["character_names"] == ["主角", "測試角色甲"]
+    assert nodes["S1"]["time"] == "深夜" and nodes["S1"]["location_name"] == "事務所"
+    # Dialogue with a colon stays in the summary instead of becoming a field.
+    assert "公司出事了" in nodes["S1"]["summary"] and "兩人決定分頭調查" in nodes["S1"]["summary"]
+    assert nodes["S2"]["character_names"] == ["主角", "梁九槐"]
+    assert "梁九槐（南洋降頭師，暫名）" in nodes["S2"]["developer_notes"]
+    assert nodes["S2B"]["node_type"] == "battle" and nodes["S2B"]["summary"] == "躁動的怪異、受控的怪異"
+    assert [(edge["source"], edge["target"]) for edge in first["edges"]] == [("S1", "S2"), ("S2", "S2B")]
+    assert second["nodes"][0]["title"] == "2-1 線索"
+
+
+def test_outline_import_links_characters_connects_chapters_and_creates_missing_cards():
+    project_id = "project-yumachi"
+    graph = client.get(f"/api/projects/{project_id}/graph").json()
+    existing_character = graph["characters"][0]["name"]
+    text = OUTLINE_MARKDOWN.replace("主角", existing_character)
+    preview = client.post(f"/api/projects/{project_id}/imports/preview", json={"text": text, "format": "auto"})
+    assert preview.status_code == 200, preview.text
+    plan = preview.json()
+    assert plan["format"] == "outline"
+    assert existing_character not in plan["missing_characters"]
+    assert {"測試角色甲", "梁九槐"} <= set(plan["missing_characters"])
+
+    for diagram in plan["diagrams"]:
+        for index, node in enumerate(diagram["nodes"]):
+            node["position_x"], node["position_y"] = index * 220, 6000
+    response = client.post(f"/api/projects/{project_id}/imports", json={**plan, "create_missing_characters": True})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert len(result["chapter_ids"]) == 2 and len(result["node_ids"]) == 4
+    # 2 edges in chapter 1, 0 in chapter 2, plus one edge joining the chapters.
+    assert result["edge_count"] == 3
+    after = client.get(f"/api/projects/{project_id}/graph").json()
+    created = {item["name"]: item for item in after["characters"] if item["id"] in set(result["character_ids"])}
+    assert set(created) == set(plan["missing_characters"])
+    nodes = {node["title"]: node for node in after["nodes"] if node["id"] in set(result["node_ids"])}
+    first = nodes["1-1 委託上門"]
+    assert first["time"] == "深夜" and first["readable_id"].startswith("SC")
+    assert set(first["character_ids"]) == {created["測試角色甲"]["id"], next(item["id"] for item in after["characters"] if item["name"] == existing_character)}
+    battle = next(node for node in nodes.values() if node["node_type"] == "battle")
+    chapter_two_start = nodes["2-1 線索"]
+    assert any(edge["source_node_id"] == battle["id"] and edge["target_node_id"] == chapter_two_start["id"] for edge in after["edges"])
+
+    # Without creating cards, unknown names are kept as plain text and nothing new is added.
+    second = client.post(f"/api/projects/{project_id}/imports", json={**plan, "create_missing_characters": False, "connect_chapters": False}).json()
+    assert second["character_ids"] == [] and second["edge_count"] == 2
+    plain = next(node for node in client.get(f"/api/projects/{project_id}/graph").json()["nodes"] if node["id"] == second["node_ids"][0])
+    assert "測試角色甲" in plain["characters"]
+
+    for node_id in result["node_ids"] + second["node_ids"]:
+        assert client.delete(f"/api/nodes/{node_id}").status_code == 200
+    for chapter_id in result["chapter_ids"] + second["chapter_ids"]:
+        assert client.delete(f"/api/chapters/{chapter_id}").status_code == 200
+    for character_id in result["character_ids"]:
+        assert client.delete(f"/api/characters/{character_id}").status_code == 200

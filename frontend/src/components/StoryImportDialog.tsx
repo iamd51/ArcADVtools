@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { ArrowLeft, CheckCircle2, GitBranchPlus, LoaderCircle, ShieldCheck, Sparkles, X } from 'lucide-react'
-import { commitMermaidImport, previewMermaidImport } from '../api'
+import { commitStoryImport, previewStoryImport } from '../api'
 import { computeLayout, estimateNodeSize } from '../autoLayout'
 import { STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
-import type { MermaidImportDiagram, MermaidImportPlan, MermaidImportResult, ProjectGraph, StoryNodeType } from '../types'
+import type { MermaidImportDiagram, MermaidImportPlan, MermaidImportResult, ProjectGraph, StoryImportFormat, StoryNodeType } from '../types'
 
 interface Props {
   graph: ProjectGraph
@@ -12,7 +12,27 @@ interface Props {
   onClose: () => void
 }
 
-const EXAMPLE = `## 第一章｜車站
+const FORMAT_OPTIONS: { value: StoryImportFormat; label: string }[] = [
+  { value: 'auto', label: '自動判斷' },
+  { value: 'outline', label: '章節大綱' },
+  { value: 'mermaid', label: 'Mermaid 流程圖' },
+]
+
+const FORMAT_LABELS: Record<MermaidImportPlan['format'], string> = { outline: '章節大綱', mermaid: 'Mermaid 流程圖' }
+
+const OUTLINE_EXAMPLE = `## 第 1 章：怪事
+**登場角色：** 主角、鈴蘭
+### 1-1 委託上門
+**本節登場角色：** 主角、鈴蘭
+**時間：** 深夜
+鈴蘭帶來委託，兩人決定前往藥鋪。
+### 1-2 藥鋪遇襲
+**本節登場角色：** 主角、鈴蘭
+怪異包圍藥鋪。
+**戰鬥敵人：** 躁動的怪異
+（戰鬥）`
+
+const MERMAID_EXAMPLE = `## 第一章｜車站
 \`\`\`mermaid
 flowchart LR
   S["抵達車站<br/>主角與站長初次見面"] --> Q{"要不要進入隧道？"}
@@ -24,7 +44,7 @@ flowchart LR
 
 const EDGE_TYPE_LABELS: Record<string, string> = { normal: '一般', condition: '條件', reference: '虛線關聯' }
 
-/** Places each diagram as its own band below the existing route map. */
+/** Places each chapter as its own band below the existing route map. */
 async function layoutPlan(plan: MermaidImportPlan, graph: ProjectGraph): Promise<MermaidImportPlan> {
   const hasNodes = graph.nodes.length > 0
   const originX = hasNodes ? Math.min(...graph.nodes.map((node) => node.position_x)) : 0
@@ -50,8 +70,22 @@ async function layoutPlan(plan: MermaidImportPlan, graph: ProjectGraph): Promise
   return { ...plan, diagrams }
 }
 
-export function MermaidImportDialog({ graph, onBeforeImport, onImported, onClose }: Props) {
+function nodeDetail(diagram: MermaidImportDiagram, node: MermaidImportDiagram['nodes'][number]) {
+  const parts: string[] = []
+  if (node.character_names?.length) parts.push(`登場：${node.character_names.join('、')}`)
+  if (node.time) parts.push(`時間：${node.time}`)
+  if (node.location_name) parts.push(`地點：${node.location_name}`)
+  if (node.summary) parts.push(node.summary.replace(/\n/g, ' '))
+  if (parts.length) return parts.join('　')
+  const outgoing = diagram.edges.filter((edge) => edge.source === node.key)
+  return outgoing.length
+    ? `→ ${outgoing.map((edge) => `${edge.label ? `${edge.label}：` : ''}${edge.target}${edge.edge_type !== 'normal' ? `（${EDGE_TYPE_LABELS[edge.edge_type]}）` : ''}`).join('、')}`
+    : '沒有後續連線'
+}
+
+export function StoryImportDialog({ graph, onBeforeImport, onImported, onClose }: Props) {
   const [text, setText] = useState('')
+  const [format, setFormat] = useState<StoryImportFormat>('auto')
   const [plan, setPlan] = useState<MermaidImportPlan | null>(null)
   const [busy, setBusy] = useState<'preview' | 'import' | null>(null)
   const [error, setError] = useState('')
@@ -59,16 +93,18 @@ export function MermaidImportDialog({ graph, onBeforeImport, onImported, onClose
 
   const included = useMemo(() => plan?.diagrams.filter((diagram) => diagram.include) ?? [], [plan])
   const nodeCount = included.reduce((sum, diagram) => sum + diagram.nodes.length, 0)
-  const edgeCount = included.reduce((sum, diagram) => sum + diagram.edges.length, 0)
+  const edgeCount = included.reduce((sum, diagram) => sum + diagram.edges.length, 0) + (plan?.connect_chapters ? Math.max(0, included.length - 1) : 0)
   const referenceCount = included.reduce((sum, diagram) => sum + diagram.edges.filter((edge) => edge.edge_type === 'reference').length, 0)
+  const includedNames = useMemo(() => new Set(included.flatMap((diagram) => diagram.nodes.flatMap((node) => node.character_names ?? []))), [included])
+  const missingCharacters = plan?.missing_characters.filter((name) => includedNames.has(name)) ?? []
 
   const preview = async () => {
-    if (!text.trim()) { setError('請先貼上 Mermaid 流程圖或含 ```mermaid 區塊的 Notion 內容。'); return }
+    if (!text.trim()) { setError('請先貼上章節大綱、Mermaid 流程圖，或整頁 Notion 內容。'); return }
     setBusy('preview')
     setError('')
     try {
-      const next = await previewMermaidImport(text)
-      setPlan(next)
+      const next = await previewStoryImport(text, format)
+      setPlan({ ...next, create_missing_characters: next.missing_characters.length > 0 })
       setExpanded(new Set(next.diagrams.length === 1 ? [0] : []))
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '無法解析內容。')
@@ -76,6 +112,8 @@ export function MermaidImportDialog({ graph, onBeforeImport, onImported, onClose
       setBusy(null)
     }
   }
+
+  const updatePlan = (updates: Partial<MermaidImportPlan>) => setPlan((current) => current ? { ...current, ...updates } : current)
 
   const updateDiagram = (index: number, updates: Partial<MermaidImportDiagram>) => {
     setPlan((current) => current ? { ...current, diagrams: current.diagrams.map((diagram, position) => position === index ? { ...diagram, ...updates } : diagram) } : current)
@@ -106,7 +144,7 @@ export function MermaidImportDialog({ graph, onBeforeImport, onImported, onClose
     try {
       await onBeforeImport()
       const positioned = await layoutPlan(plan, graph)
-      const result = await commitMermaidImport(positioned)
+      const result = await commitStoryImport(positioned)
       await onImported(result)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '匯入失敗，專案沒有變更。')
@@ -115,25 +153,39 @@ export function MermaidImportDialog({ graph, onBeforeImport, onImported, onClose
   }
 
   return <div className="project-modal-backdrop import-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose() }}>
-    <section className="project-modal import-modal" role="dialog" aria-modal="true" aria-labelledby="mermaid-import-title">
+    <section className="project-modal import-modal" role="dialog" aria-modal="true" aria-labelledby="story-import-title">
       <header>
-        <div className="import-modal-heading"><span className="import-brand-icon"><GitBranchPlus size={21} /></span><div><h2 id="mermaid-import-title">從 Mermaid 流程圖產生路線圖</h2><p>貼上 Notion 頁面或 Mermaid 原始碼，每張流程圖會變成一個新章節，並自動排好位置。</p></div></div>
+        <div className="import-modal-heading"><span className="import-brand-icon"><GitBranchPlus size={21} /></span><div><h2 id="story-import-title">從規劃產生路線圖</h2><p>貼上章節大綱、Mermaid 流程圖或整頁 Notion 內容，自動建立章節、節點與連線並排好位置。</p></div></div>
         <button aria-label="關閉匯入" onClick={onClose} disabled={Boolean(busy)}><X size={18} /></button>
       </header>
 
       {!plan ? <div className="import-body">
-        <label className="import-source-label" htmlFor="mermaid-source">流程圖內容<small>可直接貼上整頁 Notion 內容，其他文字會被忽略</small></label>
-        <textarea id="mermaid-source" className="import-source" value={text} onChange={(event) => setText(event.target.value)} placeholder={EXAMPLE} spellCheck={false} autoFocus />
-        <div className="import-tips">
+        <div className="import-source-label"><label htmlFor="story-import-source">規劃內容</label>
+          <div className="import-format" role="radiogroup" aria-label="內容格式">{FORMAT_OPTIONS.map((option) => <button key={option.value} type="button" role="radio" aria-checked={format === option.value} className={format === option.value ? 'active' : ''} onClick={() => setFormat(option.value)}>{option.label}</button>)}</div>
+        </div>
+        <textarea id="story-import-source" className="import-source" value={text} onChange={(event) => setText(event.target.value)} placeholder={format === 'mermaid' ? MERMAID_EXAMPLE : OUTLINE_EXAMPLE} spellCheck={false} autoFocus />
+        {format === 'mermaid' ? <div className="import-tips">
           <div><strong>節點類型</strong><code>{'{ }'}</code> 菱形為條件判定、<code>(( ))</code> 為流程匯合；標題含「戰鬥」「小遊戲」「結局」會自動判斷，預覽時仍可修改。</div>
           <div><strong>連線</strong>實線為劇情流程，<code>-.-&gt;</code> 虛線匯入為「關聯／待確認」，不列入流程檢查；<code>|是|</code> 會成為連線標籤。</div>
           <div><strong>章節</strong>每個 <code>```mermaid</code> 區塊各自成為一章，章名取自它上方最近的標題；<code>&lt;br/&gt;</code> 後的文字會放進摘要。</div>
-        </div>
+        </div> : <div className="import-tips">
+          <div><strong>章節與小節</strong><code>##</code> 標題成為章節、<code>###</code> 成為劇情節點，內文放進摘要；依順序連線，章與章首尾相接。只有一層標題時，每個標題各成一個節點。</div>
+          <div><strong>登場角色</strong>「本節登場角色」會連到同名角色卡，括號備註（如「通訊」）保留在開發備註；找不到的角色可在預覽時一併建立。</div>
+          <div><strong>戰鬥與其他欄位</strong>寫了「戰鬥敵人」或「（戰鬥）」的小節後面會自動接一個戰鬥節點；「時間」「地點」會填入節點，其他粗體欄位放進開發備註。</div>
+        </div>}
       </div> : <div className="import-body">
         <div className="import-summary">
-          <span>將建立 <strong>{included.length}</strong> 個章節、<strong>{nodeCount}</strong> 個節點、<strong>{edgeCount}</strong> 條連線{referenceCount > 0 && <>（其中 {referenceCount} 條虛線關聯）</>}</span>
+          <span>偵測為 <strong>{FORMAT_LABELS[plan.format]}</strong>：將建立 <strong>{included.length}</strong> 個章節、<strong>{nodeCount}</strong> 個節點、<strong>{edgeCount}</strong> 條連線{referenceCount > 0 && <>（其中 {referenceCount} 條虛線關聯）</>}</span>
           <button disabled={Boolean(busy)} onClick={() => setPlan(null)}><ArrowLeft size={11} />修改原始內容</button>
         </div>
+        {(plan.format === 'outline' || includedNames.size > 0) && <div className="import-options">
+          {included.length > 1 && <label><input type="checkbox" checked={plan.connect_chapters} onChange={(event) => updatePlan({ connect_chapters: event.target.checked })} /><span><strong>章節之間首尾相接</strong><small>上一章最後一個節點連到下一章第一個節點</small></span></label>}
+          {includedNames.size > 0 && <label><input type="checkbox" disabled={!missingCharacters.length} checked={Boolean(plan.create_missing_characters) && missingCharacters.length > 0} onChange={(event) => updatePlan({ create_missing_characters: event.target.checked })} /><span>
+            <strong>{missingCharacters.length ? `為 ${missingCharacters.length} 位新角色建立角色卡` : '所有登場角色都已有角色卡'}</strong>
+            <small>{plan.matched_character_count > 0 && `${plan.matched_character_count} 位已連到現有角色卡。`}{missingCharacters.length > 0 && `新角色：${missingCharacters.join('、')}`}{missingCharacters.length > 0 && !plan.create_missing_characters && '（不建立時只保留名稱文字）'}</small>
+          </span></label>}
+          {plan.missing_locations.length > 0 && <p className="import-option-note">找不到地點資料卡：{plan.missing_locations.join('、')}。這些地點會以文字保留，之後可在地點頁建立並重新選取。</p>}
+        </div>}
         {plan.warnings.length > 0 && <ul className="import-warnings">{plan.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
         {plan.diagrams.map((diagram, index) => <article key={diagram.index} className={`import-diagram ${diagram.include ? '' : 'excluded'}`}>
           <header>
@@ -142,14 +194,11 @@ export function MermaidImportDialog({ graph, onBeforeImport, onImported, onClose
             <span>{diagram.nodes.length} 節點 · {diagram.edges.length} 連線 · {diagram.direction === 'RIGHT' ? '左→右' : '上→下'}</span>
             <button onClick={() => toggleExpanded(index)}>{expanded.has(index) ? '收合' : '檢查節點'}</button>
           </header>
-          {expanded.has(index) && <div className="import-node-list">{diagram.nodes.map((node) => {
-            const outgoing = diagram.edges.filter((edge) => edge.source === node.key)
-            return <div className="import-node-row" key={node.key}>
-              <code title={node.key}>{node.key}</code>
-              <div><strong>{node.title}</strong><small>{node.summary || (outgoing.length ? `→ ${outgoing.map((edge) => `${edge.label ? `${edge.label}：` : ''}${edge.target}${edge.edge_type !== 'normal' ? `（${EDGE_TYPE_LABELS[edge.edge_type]}）` : ''}`).join('、')}` : '沒有後續連線')}</small></div>
-              <select aria-label={`${node.title} 的節點類型`} value={node.node_type} disabled={!diagram.include} onChange={(event) => updateNodeType(index, node.key, event.target.value as StoryNodeType)}>{STORY_NODE_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.prefix}　{option.label}</option>)}</select>
-            </div>
-          })}</div>}
+          {expanded.has(index) && <div className="import-node-list">{diagram.nodes.map((node) => <div className="import-node-row" key={node.key}>
+            <code title={node.key}>{node.key}</code>
+            <div><strong>{node.title}</strong><small title={nodeDetail(diagram, node)}>{nodeDetail(diagram, node)}</small></div>
+            <select aria-label={`${node.title} 的節點類型`} value={node.node_type} disabled={!diagram.include} onChange={(event) => updateNodeType(index, node.key, event.target.value as StoryNodeType)}>{STORY_NODE_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.prefix}　{option.label}</option>)}</select>
+          </div>)}</div>}
           {diagram.warnings.length > 0 && <ul className="import-warnings">{diagram.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
         </article>)}
         <div className="import-safety"><ShieldCheck size={16} /><span>匯入前會自動建立「匯入前保護」備份；新內容一律放在新章節，不會修改既有節點。不滿意時可在備份中心一鍵復原。</span></div>
