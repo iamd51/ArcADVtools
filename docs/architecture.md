@@ -48,6 +48,14 @@
 - 自動排版在前端執行：`frontend/src/autoLayout.ts` 以 elkjs 的 layered 演算法排列節點，依章節分組後依序堆疊；節點尺寸優先使用 React Flow 實際量測值。elkjs 打包在獨立的 `layout` chunk，只有第一次排版或匯入時才下載。
 - `PUT /api/projects/{id}/node-positions` 在單一 transaction 中批次更新座標，確認所有節點都屬於該專案；座標變更不產生節點版本，與拖曳節點一致。
 
+## 試玩模式
+
+- `backend/app/playthrough_engine.mjs` 是不依賴任何套件的試玩引擎：建立流程模型（排除 `reference` 連線與設計備註）、決定起點、列出選項、計算條件、套用旗標效果與上一步。所有 session 都是不可變物件，上一步只是回到前一個物件。
+- 桌面版透過 `frontend/src/playthrough.ts` 直接 import 這個檔案（Vite `server.fs.allow` 允許讀取上一層），型別由同目錄的 `playthrough_engine.d.mts` 提供。
+- 離線 HTML 匯出時，`playthrough_engine_script()` 把每個 `export function` 轉成 `ArcPlaythrough` 物件的成員後內嵌，因此兩邊的規則只有一份實作；PyInstaller spec 會把引擎檔一起打包。
+- 條件語法支援變數、數字、字串、true／false、`== != > < >= <=`、`and／or／not`（或 `&& || !`）與括號；無法解析或引用未定義變數時視為「無法判斷」，選項仍可選但會標示原因。
+- 試玩只改變畫面狀態（節點樣式、鏡頭、面板），不寫入任何專案資料。
+
 ## 匯出
 
 - HTML：單一 `index.html` 內嵌 CSS、JS 與 JSON，能直接以 `file://` 開啟；節點封面的圖片標註會在閱讀頁疊加呈現。

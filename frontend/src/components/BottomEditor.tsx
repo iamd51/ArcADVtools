@@ -39,6 +39,22 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   const [expandedScriptId, setExpandedScriptId] = useState<string | null>(null)
   const [contentRefreshKey, setContentRefreshKey] = useState(0)
   const [collapsed, setCollapsed] = useState(false)
+  const collapsedBeforePlay = useRef<boolean | null>(null)
+  // Play mode needs the canvas height; fold the panel away and restore it afterwards.
+  useEffect(() => {
+    if (mode !== 'panel') return
+    const onPlaythrough = (event: Event) => {
+      const active = Boolean((event as CustomEvent<{ active: boolean }>).detail?.active)
+      if (active && collapsedBeforePlay.current === null) {
+        setCollapsed((current) => { collapsedBeforePlay.current = current; return true })
+      } else if (!active && collapsedBeforePlay.current !== null) {
+        setCollapsed(collapsedBeforePlay.current)
+        collapsedBeforePlay.current = null
+      }
+    }
+    window.addEventListener('arcnote:playthrough', onPlaythrough)
+    return () => window.removeEventListener('arcnote:playthrough', onPlaythrough)
+  }, [mode])
   const documentTimer = useRef<ReturnType<typeof setTimeout>>()
   const scriptTimer = useRef<ReturnType<typeof setTimeout>>()
   const documentSnapshot = useRef<{ nodeId: string; json: Record<string, unknown>; text: string; recoveryStored: boolean } | null>(null)
