@@ -2468,6 +2468,19 @@ def export_payload(session: Session, project_id: str) -> dict[str, Any]:
     return data
 
 
+PLAYTHROUGH_ENGINE_PATH = BUNDLE_ROOT / "backend" / "app" / "playthrough_engine.mjs"
+
+
+def playthrough_engine_script() -> str:
+    """Inline the shared ES-module playthrough engine as a classic script exposing ``ArcPlaythrough``."""
+    source = PLAYTHROUGH_ENGINE_PATH.read_text(encoding="utf-8")
+    names = re.findall(r"^export function (\w+)", source, flags=re.MULTILINE)
+    body = re.sub(r"^export function ", "function ", source, flags=re.MULTILINE)
+    if re.search(r"^\s*(export|import)\b", body, flags=re.MULTILINE) or not names:
+        raise RuntimeError("playthrough engine must only use `export function` declarations")
+    return "const ArcPlaythrough=(function(){\n" + body.replace("</", "<\\/") + "\nreturn {" + ",".join(names) + "};\n})();"
+
+
 def offline_html(data: dict[str, Any]) -> str:
     """Render a portable reader with an interactive, dependency-free SVG route map."""
     encoded = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
@@ -2521,6 +2534,36 @@ def offline_html(data: dict[str, Any]) -> str:
     .route-node .node-id{font-size:11px;font-weight:700}.route-node .node-title{font-size:14px;font-weight:700;fill:#172033}.route-node .node-summary{font-size:10px;fill:#657286}
     .route-node .node-status{font-size:9px;fill:#fff;text-anchor:middle;font-weight:700}.route-node .node-cover{clip-path:inset(0 round 5px)}
     .empty-map{display:grid;place-items:center;height:100%;color:#718096;text-align:center}
+    .map-shell{position:relative}.map-toolbar .play-toggle{margin-left:6px;border-color:#176fe5;background:#176fe5;color:#fff;font-weight:700}.map-toolbar .play-toggle.active{background:#fff;color:#176fe5}
+    .route-node,.route-edge,.route-edge-label{transition:opacity .25s}.route-node.play-dim,.route-edge-label.play-dim{opacity:.25}.route-edge.play-dim{opacity:.18}.route-node.play-visited{opacity:.9}
+    .route-node.play-current .node-card{stroke:#176fe5;stroke-width:4;filter:drop-shadow(0 0 14px #176fe5aa)}
+    .route-node.play-option .node-card{stroke:#e08a00;stroke-width:3.5;animation:playPulse 1.6s ease-in-out infinite}.route-node.play-option{cursor:pointer}
+    @keyframes playPulse{50%{filter:drop-shadow(0 0 14px #e08a00bb)}}
+    .route-edge.play-visited{stroke:#176fe5;stroke-width:4;stroke-dasharray:none}.route-edge.play-option{stroke:#e08a00;stroke-width:3;stroke-dasharray:9 6;animation:playDash 1s linear infinite}
+    @keyframes playDash{to{stroke-dashoffset:-30}}
+    @media(prefers-reduced-motion:reduce){.route-node.play-option .node-card,.route-edge.play-option{animation:none}}
+    .play-panel{position:absolute;top:60px;right:12px;bottom:12px;width:310px;display:flex;flex-direction:column;gap:10px;overflow:auto;padding:12px 13px;border:1px solid #cfdcec;border-radius:10px;background:#fffffff5;box-shadow:0 14px 34px #182d4a2e;font-size:13px}
+    .play-head{display:flex;align-items:center;justify-content:space-between}.play-badge{padding:3px 9px;border-radius:999px;background:#176fe5;color:#fff;font-size:11px;font-weight:700}
+    .play-panel .play-close{border:0;background:none;font-size:18px;color:#64748b;padding:2px 6px}
+    .play-start{display:grid;grid-template-columns:auto 1fr;gap:7px;align-items:center;color:#5d697b;font-size:11px;font-weight:700}.play-start select{min-width:0;padding:4px;border:1px solid #d9e1ea;border-radius:5px;font-size:11px}
+    .play-current{padding:11px 12px;border:1px solid #c9dcf3;border-radius:8px;background:#f5f9ff}.play-current .eyebrow{font-size:11px}.play-current h3{margin:3px 0 5px;font-size:16px}
+    .play-current p{margin:0 0 6px;color:#4a586c;font-size:12px;line-height:1.7;white-space:pre-wrap;max-height:11em;overflow:auto}.play-current small{display:block;color:#6b778a;font-size:11px}
+    .play-current .play-read{margin-top:7px;border:0;background:none;padding:0;color:#176fe5;font-size:11px;font-weight:700;text-decoration:underline}
+    .play-changes{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.play-changes span{padding:2px 6px;border-radius:4px;background:#fff3d6;color:#6b4a00;font-size:11px}
+    .play-choices{display:grid;gap:7px}.play-choices h4{margin:0;color:#5d697b;font-size:11px}
+    .play-choices button{display:grid;grid-template-columns:22px 1fr;gap:8px;align-items:start;padding:9px 10px;border:1px solid #f0c77b;border-radius:8px;background:#fffaf0;text-align:left;cursor:pointer}
+    .play-choices button:hover:not(:disabled){border-color:#e08a00;background:#fff3dc}.play-choices button:disabled{cursor:not-allowed;border-color:#e3e8ef;background:#f6f8fa;color:#8a95a4}
+    .play-choices kbd{width:22px;height:22px;display:grid;place-items:center;border-radius:4px;background:#e08a00;color:#fff;font:700 11px/1 inherit}.play-choices button:disabled kbd{background:#b8c1cc}
+    .play-choices strong{display:block;font-size:13px}.play-choices small{display:block;color:#6b778a;font-size:11px}.play-choices em{display:block;color:#b4232f;font-size:11px;font-style:normal}
+    .play-end{padding:12px;border:1px solid #b8e0c4;border-radius:8px;background:#f2fbf5;color:#1f7a3f}.play-end strong{display:block}.play-end span{color:#4f6b58;font-size:11px}
+    .play-actions{display:flex;align-items:center;gap:6px}.play-actions button{padding:5px 9px;border:1px solid #d9e1ea;border-radius:5px;background:#fff;font-size:11px;font-weight:700;cursor:pointer}.play-actions button:disabled{opacity:.45;cursor:not-allowed}
+    .play-actions label{margin-left:auto;color:#6b778a;font-size:11px;display:flex;align-items:center;gap:4px}
+    .play-tabs{display:flex;gap:4px;border-top:1px solid #e6ebf1;padding-top:8px}.play-tabs button{border:0;background:none;padding:3px 8px;border-radius:4px;color:#6b778a;font-size:11px;font-weight:700;cursor:pointer}.play-tabs button.active{background:#eaf3ff;color:#1559b5}
+    .play-path{margin:0;padding-left:20px;font-size:12px;line-height:1.55;color:#4a586c}.play-path li.current{color:#1559b5;font-weight:700}.play-path em{display:block;color:#a06200;font-size:11px;font-style:normal}
+    .play-flags{width:100%;border-collapse:collapse;font-size:12px}.play-flags th,.play-flags td{padding:4px 6px;border-bottom:1px solid #eef1f5;text-align:left}.play-flags tr.changed td{color:#a06200;font-weight:700}
+    .play-hint{margin:0;color:#8a95a4;font-size:11px;line-height:1.6}
+    .play-return{display:flex;align-items:center;gap:10px;margin-bottom:18px;padding:10px 14px;border:1px solid #c9dcf3;border-radius:8px;background:#f5f9ff;color:#1559b5;font-size:13px}.play-return button{border:1px solid #176fe5;background:#176fe5;color:#fff;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer}
+    @media(max-width:760px){.play-panel{top:auto;left:12px;width:auto;max-height:58%}}
     @media(max-width:900px){header>span{display:none}.map-page{margin:-12px -3vw 0}.map-heading{align-items:start}.map-stats{display:none}}
     @media(max-width:720px){header{height:auto;min-height:64px;flex-wrap:wrap;padding:10px 14px;gap:8px}header input{order:3;width:100%}main{grid-template-columns:1fr;min-height:calc(100vh - 104px)}aside{display:none}#content{padding:22px}.hero{grid-template-columns:1fr}.map-page{margin:0}.map-viewport{height:65vh;min-height:420px}.map-toolbar span{display:none}}
   </style>
@@ -2544,6 +2587,7 @@ def offline_html(data: dict[str, Any]) -> str:
     <section id="content"></section>
   </main>
   <script>
+    __ARCADV_PLAYTHROUGH_ENGINE__
     window.__PROJECT_DATA__=__ARCADV_PROJECT_DATA__;
     const D=window.__PROJECT_DATA__;
     const nav=document.querySelector('#nav');
@@ -2647,7 +2691,7 @@ def offline_html(data: dict[str, Any]) -> str:
     }
     function renderRouteMap(){
       mapState=null;
-      content.innerHTML='<div class="map-page"><div class="map-heading"><div><h1>劇情路線總覽</h1><p>拖曳空白處移動畫布、滾輪縮放；點擊節點即可閱讀完整內容。</p></div><div class="map-stats"><span>'+orderedNodes.length+' 個節點</span><span>'+(D.edges||[]).length+' 條連線</span><span>'+(D.chapters||[]).length+' 個章節</span></div></div><div class="map-shell"><div class="map-toolbar"><button type="button" data-action="zoom-in" title="放大">＋</button><button type="button" data-action="zoom-out" title="縮小">－</button><button type="button" data-action="fit">顯示全部</button><span>所有內容均包含在此 HTML，無需網路連線</span></div><div class="map-viewport" id="mapViewport"></div></div></div>';
+      content.innerHTML='<div class="map-page"><div class="map-heading"><div><h1>劇情路線總覽</h1><p>拖曳空白處移動畫布、滾輪縮放；點擊節點即可閱讀完整內容。按「試玩路線」可從起點一路選擇分支。</p></div><div class="map-stats"><span>'+orderedNodes.length+' 個節點</span><span>'+(D.edges||[]).length+' 條連線</span><span>'+(D.chapters||[]).length+' 個章節</span></div></div><div class="map-shell"><div class="map-toolbar"><button type="button" data-action="zoom-in" title="放大">＋</button><button type="button" data-action="zoom-out" title="縮小">－</button><button type="button" data-action="fit">顯示全部</button><button type="button" class="play-toggle" data-action="play">▶ 試玩路線</button><span>所有內容均包含在此 HTML，無需網路連線</span></div><div class="map-viewport" id="mapViewport"></div></div></div>';
       const viewport=document.querySelector('#mapViewport');
       if(!orderedNodes.length){viewport.innerHTML='<div class="empty-map"><div><strong>目前沒有節點</strong><p>回到敘事工坊新增節點後再重新匯出。</p></div></div>';return}
       const positions=nodePositions();
@@ -2673,13 +2717,13 @@ def offline_html(data: dict[str, Any]) -> str:
         const targetX=target.x;
         const targetY=target.y+NODE_H/2;
         const bend=Math.max(75,Math.abs(targetX-sourceX)*0.45);
-        edgeLayer.appendChild(svgElement('path',{class:'route-edge '+(edge.edge_type==='condition'||edge.edge_type==='reference'?edge.edge_type:''),d:'M '+sourceX+' '+sourceY+' C '+(sourceX+bend)+' '+sourceY+', '+(targetX-bend)+' '+targetY+', '+targetX+' '+targetY,'marker-end':'url(#routeArrow)'}));
+        edgeLayer.appendChild(svgElement('path',{'data-edge-id':edge.id,class:'route-edge '+(edge.edge_type==='condition'||edge.edge_type==='reference'?edge.edge_type:''),d:'M '+sourceX+' '+sourceY+' C '+(sourceX+bend)+' '+sourceY+', '+(targetX-bend)+' '+targetY+', '+targetX+' '+targetY,'marker-end':'url(#routeArrow)'}));
         const label=edge.label||edge.condition_expression;
         if(label){
           const centerX=(sourceX+targetX)/2;
           const centerY=(sourceY+targetY)/2-8;
           const width=Math.min(150,Math.max(42,String(label).length*12+16));
-          const group=svgElement('g',{class:'route-edge-label'});
+          const group=svgElement('g',{class:'route-edge-label','data-edge-id':edge.id});
           group.append(svgElement('rect',{x:centerX-width/2,y:centerY-13,width:width,height:22,rx:5}),svgElement('text',{x:centerX,y:centerY+2},short(label,11)));
           edgeLayer.appendChild(group);
         }
@@ -2687,7 +2731,7 @@ def offline_html(data: dict[str, Any]) -> str:
       orderedNodes.forEach(function(node){
         const position=positions.get(node.id);
         const color=typeColors[node.node_type]||typeColors.normal;
-        const group=svgElement('g',{class:'route-node',transform:'translate('+position.x+' '+position.y+')',tabindex:0,role:'button','aria-label':node.readable_id+' '+node.title});
+        const group=svgElement('g',{class:'route-node','data-node-id':node.id,transform:'translate('+position.x+' '+position.y+')',tabindex:0,role:'button','aria-label':node.readable_id+' '+node.title});
         group.appendChild(svgElement('rect',{class:'node-card',x:0,y:0,width:NODE_W,height:NODE_H,rx:10,stroke:color}));
         group.appendChild(svgElement('circle',{cx:17,cy:18,r:6,fill:color}));
         group.appendChild(svgElement('text',{class:'node-id',x:29,y:22,fill:color},node.readable_id+' · '+node.type_label));
@@ -2700,7 +2744,7 @@ def offline_html(data: dict[str, Any]) -> str:
         const badgeWidth=Math.max(38,String(statusText).length*10+12);
         group.appendChild(svgElement('rect',{x:textX,y:104,width:badgeWidth,height:18,rx:9,fill:color}));
         group.appendChild(svgElement('text',{class:'node-status',x:textX+badgeWidth/2,y:117},statusText));
-        group.onclick=function(event){event.stopPropagation();goNode(node.id)};
+        group.onclick=function(event){event.stopPropagation();if(play){choosePlayTarget(node.id);return}goNode(node.id)};
         group.onkeydown=function(event){if(event.key==='Enter'||event.key===' '){event.preventDefault();goNode(node.id)}};
         nodeLayer.appendChild(group);
       });
@@ -2735,13 +2779,159 @@ def offline_html(data: dict[str, Any]) -> str:
       document.querySelector('[data-action="zoom-in"]').onclick=function(){zoomMap(0.82)};
       document.querySelector('[data-action="zoom-out"]').onclick=function(){zoomMap(1.22)};
       document.querySelector('[data-action="fit"]').onclick=fitMap;
+      document.querySelector('[data-action="play"]').onclick=function(){if(play)stopPlay();else startPlay()};
+      if(play)updatePlay(false);
     }
+    const playModel=ArcPlaythrough.buildPlaythroughModel(D);
+    const nodeById=new Map((D.nodes||[]).map(function(node){return [node.id,node]}));
+    let play=null;
+    let viewAnimation=0;
+    function playChoices(){return play?ArcPlaythrough.getChoices(playModel,play.session):[]}
+    function startPlay(startId){
+      const session=ArcPlaythrough.startPlaythrough(playModel,startId||ArcPlaythrough.defaultStartNodeId(playModel));
+      if(!session)return;
+      play={session:session,startId:session.nodeId,ignore:play?play.ignore:false,tab:play?play.tab:'path'};
+      updatePlay(true);
+    }
+    function stopPlay(){
+      play=null;
+      const panel=document.querySelector('#playPanel');
+      if(panel)panel.remove();
+      applyPlayClasses();
+      const toggle=document.querySelector('[data-action="play"]');
+      if(toggle){toggle.classList.remove('active');toggle.textContent='▶ 試玩路線'}
+      animateView(mapState?mapState.bounds:null);
+    }
+    function goStep(session){if(!session||!play)return;play.session=session;updatePlay(true)}
+    function choosePlayEdge(edgeId){
+      if(!play)return;
+      const next=ArcPlaythrough.choose(playModel,play.session,edgeId,{ignoreConditions:play.ignore});
+      if(next!==play.session)goStep(next);
+    }
+    function choosePlayTarget(nodeId){
+      const choice=playChoices().find(function(item){return item.edge.target_node_id===nodeId&&(item.available||play.ignore)});
+      if(choice)choosePlayEdge(choice.edge.id);
+    }
+    function applyPlayClasses(){
+      const choices=playChoices().filter(function(choice){return choice.available||(play&&play.ignore)});
+      const optionNodes=new Set(choices.map(function(choice){return choice.edge.target_node_id}));
+      const optionEdges=new Set(choices.map(function(choice){return choice.edge.id}));
+      const visitedNodes=new Set(play?play.session.path.map(function(step){return step.nodeId}):[]);
+      const visitedEdges=new Set(play?play.session.path.map(function(step){return step.edgeId}).filter(Boolean):[]);
+      document.querySelectorAll('.route-node').forEach(function(element){
+        const id=element.getAttribute('data-node-id');
+        element.classList.remove('play-current','play-option','play-visited','play-dim');
+        if(!play)return;
+        element.classList.add(id===play.session.nodeId?'play-current':optionNodes.has(id)?'play-option':visitedNodes.has(id)?'play-visited':'play-dim');
+      });
+      document.querySelectorAll('.route-edge,.route-edge-label').forEach(function(element){
+        const id=element.getAttribute('data-edge-id');
+        element.classList.remove('play-option','play-visited','play-dim');
+        if(!play)return;
+        element.classList.add(visitedEdges.has(id)?'play-visited':optionEdges.has(id)?'play-option':'play-dim');
+      });
+    }
+    function animateView(target){
+      if(!mapState||!target)return;
+      cancelAnimationFrame(viewAnimation);
+      const from={x:mapState.x,y:mapState.y,width:mapState.width,height:mapState.height};
+      const started=performance.now();
+      const reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      function frame(now){
+        const progress=reduce?1:Math.min(1,(now-started)/520);
+        const eased=1-Math.pow(1-progress,3);
+        ['x','y','width','height'].forEach(function(key){mapState[key]=from[key]+(target[key]-from[key])*eased});
+        setMapView();
+        if(progress<1)viewAnimation=requestAnimationFrame(frame);
+      }
+      viewAnimation=requestAnimationFrame(frame);
+    }
+    function playFocusBox(){
+      const positions=nodePositions();
+      const ids=[play.session.nodeId].concat(playChoices().map(function(choice){return choice.edge.target_node_id}));
+      const boxes=ids.map(function(id){return positions.get(id)}).filter(Boolean);
+      if(!boxes.length||!mapState)return null;
+      let x=Math.min.apply(null,boxes.map(function(box){return box.x}));
+      let y=Math.min.apply(null,boxes.map(function(box){return box.y}));
+      let width=Math.max.apply(null,boxes.map(function(box){return box.x}))+NODE_W-x;
+      let height=Math.max.apply(null,boxes.map(function(box){return box.y}))+NODE_H-y;
+      const pad=90;
+      x-=pad;y-=pad;width+=pad*2;height+=pad*2;
+      if(width<760){x-=(760-width)/2;width=760}
+      if(height<420){y-=(420-height)/2;height=420}
+      const rectangle=mapState.svg.getBoundingClientRect();
+      const reserve=rectangle.width>760?330:0;
+      const usable=Math.max(200,rectangle.width-reserve);
+      const scale=Math.max(width/usable,height/rectangle.height);
+      const viewWidth=rectangle.width*scale;
+      const viewHeight=rectangle.height*scale;
+      return {x:x-(usable*scale-width)/2,y:y-(viewHeight-height)/2,width:viewWidth,height:viewHeight};
+    }
+    function formatFlag(value){return ArcPlaythrough.formatValue(value)}
+    function renderPlayPanel(){
+      const shell=document.querySelector('.map-shell');
+      if(!shell||!play)return;
+      let panel=document.querySelector('#playPanel');
+      if(!panel){panel=document.createElement('aside');panel.id='playPanel';panel.className='play-panel';panel.setAttribute('aria-label','試玩模式');shell.appendChild(panel)}
+      const session=play.session;
+      const node=nodeById.get(session.nodeId)||{};
+      const choices=playChoices();
+      const ended=ArcPlaythrough.isRouteEnd(playModel,session);
+      const variables=ArcPlaythrough.describeVariables(playModel,session);
+      const startOptions=playModel.ordered.map(function(item){return '<option value="'+esc(item.id)+'"'+(item.id===play.startId?' selected':'')+'>'+esc(item.readable_id+'　'+item.title)+'</option>'}).join('');
+      const changes=session.changes.length?'<div class="play-changes">'+session.changes.map(function(change){return '<span>'+esc(change.name)+'：'+esc(formatFlag(change.before))+' → <b>'+esc(formatFlag(change.after))+'</b></span>'}).join('')+'</div>':'';
+      const meta=[node.characters?'登場：'+node.characters:'',node.location?'地點：'+node.location:'',node.time?'時間：'+node.time:''].filter(Boolean).join('　');
+      const choiceHtml=ended?'<div class="play-end"><strong>'+(node.node_type==='ending'?'抵達結局':'這條路線沒有後續')+'</strong><span>共 '+session.path.length+' 個節點</span></div>':'<div class="play-choices"><h4>'+(choices.length>1?'選擇下一步':'下一步')+'</h4>'+choices.map(function(choice,index){
+        const enabled=choice.available||play.ignore;
+        const target=choice.target||{};
+        const targetText=target.readable_id?target.readable_id+' '+target.title:'';
+        return '<button type="button" data-choice="'+esc(choice.edge.id)+'"'+(enabled?'':' disabled')+'><kbd>'+(index+1)+'</kbd><span><strong>'+esc(choice.label)+'</strong>'+(targetText&&targetText!==choice.label?'<small>→ '+esc(targetText)+'</small>':'')+(choice.reason?'<em>'+esc(choice.reason)+'</em>':'')+'</span></button>';
+      }).join('')+'</div>';
+      const detail=play.tab==='flags'?(variables.length?'<table class="play-flags"><tbody>'+variables.map(function(variable){return '<tr class="'+(variable.value!==variable.initial?'changed':'')+'"><th>'+esc(variable.name)+'</th><td>'+esc(formatFlag(variable.value))+'</td></tr>'}).join('')+'</tbody></table>':'<p class="play-hint">此專案沒有定義變數。</p>'):'<ol class="play-path">'+session.path.map(function(step,index){const item=nodeById.get(step.nodeId)||{};return '<li class="'+(index===session.path.length-1?'current':'')+'">'+(step.label?'<em>'+esc(step.label)+(step.forced?'（忽略條件）':'')+'</em>':'')+'<b>'+esc(item.readable_id||'')+'</b> '+esc(item.title||'')+'</li>'}).join('')+'</ol>';
+      panel.innerHTML='<div class="play-head"><span class="play-badge">▶ 試玩模式</span><button type="button" class="play-close" data-play="stop" aria-label="結束試玩" title="結束試玩（Esc）">×</button></div>'
+        +'<label class="play-start">起點<select id="playStart" aria-label="試玩起點">'+startOptions+'</select></label>'
+        +'<section class="play-current" aria-live="polite"><span class="eyebrow">'+esc((node.readable_id||'')+' · '+(node.type_label||'')+' · 第 '+session.path.length+' 步')+'</span><h3>'+esc(node.title||'')+'</h3>'+(node.summary?'<p>'+esc(node.summary)+'</p>':'')+(meta?'<small>'+esc(meta)+'</small>':'')+changes+'<button type="button" class="play-read" data-play="read">閱讀完整內容</button></section>'
+        +choiceHtml
+        +'<div class="play-actions"><button type="button" data-play="back"'+(session.previous?'':' disabled')+'>← 上一步</button><button type="button" data-play="restart">↺ 重新開始</button><label><input type="checkbox" id="playIgnore"'+(play.ignore?' checked':'')+'>忽略條件</label></div>'
+        +'<div class="play-tabs" role="tablist"><button type="button" role="tab" data-tab="path" class="'+(play.tab==='path'?'active':'')+'">走過的路徑</button><button type="button" role="tab" data-tab="flags" class="'+(play.tab==='flags'?'active':'')+'">旗標狀態'+(variables.length?'（'+variables.length+'）':'')+'</button></div>'+detail
+        +'<p class="play-hint">點路線圖上亮起的格子，或按數字鍵選擇；Backspace 上一步、Esc 結束。</p>';
+      panel.querySelectorAll('[data-choice]').forEach(function(button){button.onclick=function(){choosePlayEdge(button.getAttribute('data-choice'))}});
+      panel.querySelector('[data-play="stop"]').onclick=stopPlay;
+      panel.querySelector('[data-play="back"]').onclick=function(){goStep(ArcPlaythrough.stepBack(play.session))};
+      panel.querySelector('[data-play="restart"]').onclick=function(){startPlay(play.startId)};
+      panel.querySelector('[data-play="read"]').onclick=function(){goNode(play.session.nodeId)};
+      panel.querySelector('#playStart').onchange=function(event){startPlay(event.target.value)};
+      panel.querySelector('#playIgnore').onchange=function(event){play.ignore=event.target.checked;updatePlay(false)};
+      panel.querySelectorAll('[data-tab]').forEach(function(button){button.onclick=function(){play.tab=button.getAttribute('data-tab');renderPlayPanel()}});
+    }
+    function updatePlay(animate){
+      if(!play||!mapState)return;
+      const toggle=document.querySelector('[data-action="play"]');
+      if(toggle){toggle.classList.add('active');toggle.textContent='■ 結束試玩'}
+      applyPlayClasses();
+      renderPlayPanel();
+      const box=playFocusBox();
+      if(box){if(animate)animateView(box);else{Object.assign(mapState,box);setMapView()}}
+    }
+    document.addEventListener('keydown',function(event){
+      if(!play||!mapState||!document.querySelector('#playPanel'))return;
+      const tag=event.target&&event.target.tagName;
+      if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||event.ctrlKey||event.metaKey||event.altKey)return;
+      const choices=playChoices();
+      const number=Number(event.key);
+      if(Number.isInteger(number)&&number>=1&&number<=choices.length){const choice=choices[number-1];if(choice.available||play.ignore){event.preventDefault();choosePlayEdge(choice.edge.id)}}
+      else if(event.key==='Backspace'&&play.session.previous){event.preventDefault();goStep(ArcPlaythrough.stepBack(play.session))}
+      else if(event.key==='Escape'){event.preventDefault();stopPlay()}
+    });
     function renderNode(node){
       if(!node){content.innerHTML='<div class="node-content"><article><h2>找不到節點</h2><p>此節點可能已被刪除。</p></article></div>';return}
       const effects=node.variable_effects&&node.variable_effects.length?'<article><h2>流程與旗標變更</h2><table><thead><tr><th>時機</th><th>變數</th><th>操作</th><th>值</th></tr></thead><tbody>'+node.variable_effects.map(function(row){return '<tr><td>'+(row.timing==='enter'?'進入節點':'完成節點')+'</td><td>'+esc(row.variable_name)+'</td><td>'+esc(row.operation)+'</td><td>'+esc(row.value||'—')+'</td></tr>'}).join('')+'</tbody></table></article>':'';
       const scripts=node.scripts&&node.scripts.length?'<table><thead><tr><th>行</th><th>類型</th><th>角色</th><th>內容</th><th>背景</th><th>音效</th></tr></thead><tbody>'+node.scripts.map(function(row,index){return '<tr><td>'+(index+1)+'</td><td>'+esc(row.block_type)+'</td><td>'+esc(row.speaker)+'</td><td>'+esc(row.text)+'</td><td>'+esc(row.background)+'</td><td>'+esc(row.sound)+'</td></tr>'}).join('')+'</tbody></table>':'尚無開發腳本';
       const attachments=node.attachments&&node.attachments.length?'<article><h2>附件</h2>'+node.attachments.map(function(attachment){return '<p><a download="'+esc(attachment.name)+'" href="'+esc(attachment.data_url)+'">下載 '+esc(attachment.name)+'</a> · '+Math.ceil(attachment.size/1024)+' KB</p>'}).join('')+'</article>':'';
-      content.innerHTML='<div class="node-content"><div class="hero"><div><span class="eyebrow">'+esc(node.readable_id)+' · '+esc(node.type_label)+'</span><h1>'+esc(node.title)+'</h1><p class="summary">'+esc(node.summary)+'</p><div class="meta"><span>狀態｜'+esc(statusLabels[node.status]||node.status)+'</span><span>地點｜'+esc(node.location||'未設定')+'</span><span>時間｜'+esc(node.time||'未設定')+'</span><span>人物｜'+esc(node.characters||'未設定')+'</span></div></div>'+renderAnnotatedCover(node)+'</div><article><h2>場景目的</h2><p>'+esc(node.purpose||'尚未填寫')+'</p></article>'+effects+'<article><h2>劇情正文</h2><div class="document-body">'+(node.document_html||'<p>尚未撰寫正文</p>')+'</div></article><article><h2>開發腳本</h2>'+scripts+'</article>'+attachments+'</div>';
+      const playBanner=play?'<div class="play-return"><span>試玩中：目前位於 '+esc((playModel.nodes.get(play.session.nodeId)||{}).readable_id||'')+'</span><button type="button" id="playReturn">返回路線圖繼續試玩</button></div>':'';
+      content.innerHTML='<div class="node-content">'+playBanner+'<div class="hero"><div><span class="eyebrow">'+esc(node.readable_id)+' · '+esc(node.type_label)+'</span><h1>'+esc(node.title)+'</h1><p class="summary">'+esc(node.summary)+'</p><div class="meta"><span>狀態｜'+esc(statusLabels[node.status]||node.status)+'</span><span>地點｜'+esc(node.location||'未設定')+'</span><span>時間｜'+esc(node.time||'未設定')+'</span><span>人物｜'+esc(node.characters||'未設定')+'</span></div></div>'+renderAnnotatedCover(node)+'</div><article><h2>場景目的</h2><p>'+esc(node.purpose||'尚未填寫')+'</p></article>'+effects+'<article><h2>劇情正文</h2><div class="document-body">'+(node.document_html||'<p>尚未撰寫正文</p>')+'</div></article><article><h2>開發腳本</h2>'+scripts+'</article>'+attachments+'</div>';
+      const playReturn=document.querySelector('#playReturn');
+      if(playReturn)playReturn.onclick=goMap;
     }
     function render(){
       const route=location.hash||'#/map';
@@ -2766,7 +2956,12 @@ def offline_html(data: dict[str, Any]) -> str:
   </script>
 </body>
 </html>"""
-    return template.replace("__ARCADV_TITLE__", title).replace("__ARCADV_EXPORTED_AT__", exported_at).replace("__ARCADV_PROJECT_DATA__", encoded)
+    # The project data goes last so text inside it is never treated as a placeholder.
+    return (
+        template.replace("__ARCADV_PLAYTHROUGH_ENGINE__", playthrough_engine_script())
+        .replace("__ARCADV_TITLE__", title).replace("__ARCADV_EXPORTED_AT__", exported_at)
+        .replace("__ARCADV_PROJECT_DATA__", encoded)
+    )
 
 
 def printable_annotated_cover(node: dict[str, Any]) -> str:

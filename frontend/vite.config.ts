@@ -23,6 +23,8 @@ export default defineConfig({
   },
   server: {
     host: '127.0.0.1',
+    // The playthrough engine is shared with the offline HTML export and lives in backend/app.
+    fs: { allow: ['..'] },
     port: 5173,
     proxy: {
       '/api': 'http://127.0.0.1:8000',

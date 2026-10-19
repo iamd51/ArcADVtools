@@ -15,7 +15,9 @@ import {
   type NodeChange,
   type ReactFlowInstance,
 } from '@xyflow/react'
-import { Check, Copy, Focus, GitBranch, Hand, Layers3, ListFilter, LoaderCircle, LockKeyhole, Maximize2, MousePointer2, Network, Plus, RotateCcw, Scan, Undo2 } from 'lucide-react'
+import { Check, Copy, Focus, GitBranch, Hand, Layers3, ListFilter, LoaderCircle, LockKeyhole, Maximize2, MousePointer2, Network, Play, Plus, RotateCcw, Scan, Undo2 } from 'lucide-react'
+import { buildPlaythroughModel, choose as choosePath, defaultStartNodeId, getChoices, startPlaythrough, stepBack, type PlaythroughSession } from '../playthrough'
+import { PlaythroughPanel } from './PlaythroughPanel'
 import { computeLayout, estimateNodeSize, type LayoutDirection, type LayoutPosition } from '../autoLayout'
 import { getStoryNodeType, STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
 import { useStoryStore } from '../store'
@@ -109,6 +111,12 @@ export function StoryCanvas() {
   const canvasFocusRequest = useStoryStore((state) => state.canvasFocusRequest)
   const requestCanvasFocus = useStoryStore((state) => state.requestCanvasFocus)
   const [pendingFit, setPendingFit] = useState(false)
+  const [playSession, setPlaySession] = useState<PlaythroughSession | null>(null)
+  const [playStartId, setPlayStartId] = useState('')
+  const [ignoreConditions, setIgnoreConditions] = useState(false)
+  const playing = Boolean(playSession)
+  const playModel = useMemo(() => graph ? buildPlaythroughModel(graph) : null, [graph])
+  const playChoices = useMemo(() => playModel && playSession ? getChoices(playModel, playSession) : [], [playModel, playSession])
   const shellRef = useRef<HTMLElement>(null)
   // Only fit on first mount; later fits are explicit, so a reload of the graph cannot override a requested focus.
   const [initialFit] = useState(() => !canvasViewport)
@@ -148,15 +156,28 @@ export function StoryCanvas() {
   useEffect(() => {
     if (!graph) return
     const visibleIds = new Set(filteredGraphNodes.map((node) => node.id))
+    const visitedNodes = new Set(playSession?.path.map((step) => step.nodeId))
+    const visitedEdges = new Set(playSession?.path.map((step) => step.edgeId).filter(Boolean))
+    const optionTargets = new Set(playChoices.filter((choice) => choice.available || ignoreConditions).map((choice) => choice.edge.target_node_id))
+    const optionEdges = new Set(playChoices.filter((choice) => choice.available || ignoreConditions).map((choice) => choice.edge.id))
+    const playClass = (id: string) => !playSession ? undefined
+      : id === playSession.nodeId ? 'play-current'
+        : optionTargets.has(id) ? 'play-option'
+          : visitedNodes.has(id) ? 'play-visited' : 'play-dim'
     setNodes(filteredGraphNodes.map((node) => ({
       id: node.id,
       type: node.node_type,
       position: { x: node.position_x, y: node.position_y },
       data: { ...node, view_density: density },
-      selected: node.id === selectedNodeId,
+      selected: !playSession && node.id === selectedNodeId,
+      className: playClass(node.id),
     })))
     setEdges(graph.edges.filter((edge) => visibleIds.has(edge.source_node_id) && visibleIds.has(edge.target_node_id)).map((edge) => {
-      const look = edgeAppearance(edge.edge_type)
+      const base = edgeAppearance(edge.edge_type)
+      const look = !playSession ? base
+        : visitedEdges.has(edge.id) ? { ...base, stroke: '#176fe5', animated: false, dash: undefined }
+          : optionEdges.has(edge.id) ? { ...base, stroke: '#e08a00', animated: true }
+            : { ...base, stroke: '#cbd3dd', animated: false }
       return {
         id: edge.id,
         source: edge.source_node_id,
@@ -165,13 +186,14 @@ export function StoryCanvas() {
         selected: edge.id === selectedEdgeId,
         type: look.type,
         animated: look.animated,
-        style: { stroke: look.stroke, strokeWidth: 1.5, strokeDasharray: look.dash },
+        style: { stroke: look.stroke, strokeWidth: playSession && (visitedEdges.has(edge.id) || optionEdges.has(edge.id)) ? 3 : 1.5, strokeDasharray: look.dash, opacity: playSession && !visitedEdges.has(edge.id) && !optionEdges.has(edge.id) ? 0.45 : 1 },
+        className: playSession ? (visitedEdges.has(edge.id) ? 'play-edge-visited' : optionEdges.has(edge.id) ? 'play-edge-option' : 'play-edge-dim') : undefined,
         markerEnd: { type: MarkerType.ArrowClosed, width: 15, height: 15, color: look.stroke },
         labelStyle: { fill: '#334155', fontSize: 12, fontWeight: 600 },
         labelBgStyle: { fill: '#ffffff', fillOpacity: 0.92 },
       }
     }))
-  }, [density, filteredGraphNodes, graph, selectedEdgeId, selectedNodeId])
+  }, [density, filteredGraphNodes, graph, ignoreConditions, playChoices, playSession, selectedEdgeId, selectedNodeId])
 
   // Keep React Flow's zoom controls just right of the toolbar at every interface font size.
   useLayoutEffect(() => {
@@ -221,6 +243,66 @@ export function StoryCanvas() {
   }, [])
 
   const proOptions = useMemo(() => ({ hideAttribution: true }), [])
+
+  // --- Playthrough -----------------------------------------------------------------------------
+  const focusPlayStep = useCallback((session: PlaythroughSession) => {
+    if (!flowInstance || !playModel) return
+    const ids = [session.nodeId, ...getChoices(playModel, session).map((choice) => choice.edge.target_node_id)]
+    // Wait two frames so the collapsed bottom editor has resized the canvas before fitting.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const shell = shellRef.current?.getBoundingClientRect()
+      const reserve = shell && window.innerWidth > 760 ? 322 : 0
+      const bounds = flowInstance.getNodesBounds(ids)
+      if (!bounds.width) return
+      // Keep a readable minimum area, and leave room on the right for the playthrough panel.
+      const width = Math.max(bounds.width, 560)
+      const height = Math.max(bounds.height, 300)
+      const x = bounds.x - (width - bounds.width) / 2
+      const y = bounds.y - (height - bounds.height) / 2
+      const widen = shell && reserve ? shell.width / Math.max(220, shell.width - reserve) : 1
+      void flowInstance.fitBounds({ x, y, width: width * widen, height }, { padding: 0.12, duration: 550 })
+    }))
+  }, [flowInstance, playModel])
+
+  const goToStep = useCallback((session: PlaythroughSession | null) => {
+    if (!session) return
+    setPlaySession(session)
+    selectNode(session.nodeId)
+    focusPlayStep(session)
+  }, [focusPlayStep, selectNode])
+
+  const startPlay = useCallback((startId?: string) => {
+    if (!playModel) return
+    const id = startId && playModel.nodes.has(startId) ? startId : defaultStartNodeId(playModel)
+    const session = startPlaythrough(playModel, id)
+    if (!session) return
+    resetFilters()
+    setOpenMenu(null)
+    setPlayStartId(session.nodeId)
+    goToStep(session)
+  // resetFilters only touches local state setters.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goToStep, playModel])
+
+  const choosePlayEdge = useCallback((edgeId: string) => {
+    if (!playModel || !playSession) return
+    const next = choosePath(playModel, playSession, edgeId, { ignoreConditions })
+    if (next !== playSession) goToStep(next)
+  }, [goToStep, ignoreConditions, playModel, playSession])
+
+  const exitPlay = useCallback(() => {
+    setPlaySession(null)
+    setPendingFit(true)
+  }, [])
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('arcnote:playthrough', { detail: { active: playing } }))
+  }, [playing])
+
+  // Leave play mode if the current node disappears (for example after switching projects).
+  useEffect(() => {
+    if (playSession && playModel && !playModel.nodes.has(playSession.nodeId)) setPlaySession(null)
+  }, [playModel, playSession])
 
   const resetFilters = () => {
     setChapterFilter('all')
@@ -307,12 +389,14 @@ export function StoryCanvas() {
   }
 
   return (
-    <section ref={shellRef} className="canvas-shell" aria-label="劇情路線圖">
+    <section ref={shellRef} className={`canvas-shell ${playing ? 'is-playing' : ''}`} aria-label="劇情路線圖">
       <div ref={toolbarRef} className="canvas-toolbar">
         <button className={`tool-button ${mode === 'pan' ? 'active' : ''}`} title="拖曳畫布" onClick={() => setMode('pan')}><Hand size={17} /></button>
         <button className={`tool-button ${mode === 'select' ? 'active' : ''}`} title="選取節點與連線" onClick={() => setMode('select')}><MousePointer2 size={17} /></button>
         <span className="toolbar-divider" />
-        <button className="tool-button" title="新增場景" onClick={() => void addNode('scene', 470, 270)}><Plus size={17} /></button>
+        <button aria-label="試玩路線" className={`tool-button play-tool ${playing ? 'active' : ''}`} title={playing ? '結束試玩' : '試玩路線：從起點一路選擇分支'} disabled={!graph?.nodes.length} onClick={() => playing ? exitPlay() : startPlay()}><Play size={16} /></button>
+        <span className="toolbar-divider" />
+        <button className="tool-button" title="新增場景" disabled={playing} onClick={() => void addNode('scene', 470, 270)}><Plus size={17} /></button>
         <button className={`tool-button ${locked ? 'active' : ''}`} title="鎖定位置" onClick={() => setLocked((value) => !value)}><LockKeyhole size={16} /></button>
         <button className={`tool-button ${mode === 'box' ? 'active' : ''}`} title="框選多個節點" onClick={() => setMode('box')}><Scan size={17} /></button>
         <button className="tool-button" title="聚焦選取" disabled={!selectedNodeId && !selectedEdgeId} onClick={focusSelected}><Focus size={17} /></button>
@@ -367,15 +451,22 @@ export function StoryCanvas() {
         nodeTypes={storyNodeTypes}
         onNodesChange={onNodesChange}
         onInit={setFlowInstance}
-        onNodeClick={(_, node) => { if (mode !== 'pan') selectNode(node.id) }}
-        onNodeDoubleClick={(_, node) => openNodePage(node.id)}
+        onNodeClick={(_, node) => {
+          if (playing) {
+            const choice = playChoices.find((item) => item.edge.target_node_id === node.id && (item.available || ignoreConditions))
+            if (choice) choosePlayEdge(choice.edge.id)
+            return
+          }
+          if (mode !== 'pan') selectNode(node.id)
+        }}
+        onNodeDoubleClick={(_, node) => { if (!playing) openNodePage(node.id) }}
         onEdgeClick={(_, edge) => { if (mode !== 'pan') selectEdge(edge.id) }}
         onPaneClick={() => { selectNode(null); setOpenMenu(null) }}
         onNodeDragStop={(_, node) => moveNode(node.id, node.position.x, node.position.y)}
         onConnect={onConnect}
-        nodesDraggable={!locked && mode !== 'pan'}
-        nodesConnectable={!locked && mode !== 'pan'}
-        elementsSelectable={mode !== 'pan'}
+        nodesDraggable={!playing && !locked && mode !== 'pan'}
+        nodesConnectable={!playing && !locked && mode !== 'pan'}
+        elementsSelectable={!playing && mode !== 'pan'}
         panOnDrag={mode === 'pan'}
         selectionOnDrag={mode === 'box'}
         selectionMode={SelectionMode.Partial}
@@ -391,8 +482,22 @@ export function StoryCanvas() {
       >
         <Background variant={BackgroundVariant.Lines} gap={24} size={1} color="#e9eef5" />
         <Controls position="top-left" showInteractive={false} />
-        <MiniMap position="bottom-right" nodeColor={nodeColor} maskColor="rgba(244,247,251,.75)" pannable zoomable />
+        {!playing && <MiniMap position="bottom-right" nodeColor={nodeColor} maskColor="rgba(244,247,251,.75)" pannable zoomable />}
       </ReactFlow>
+      {playing && playModel && playSession && graph && <PlaythroughPanel
+        model={playModel}
+        session={playSession}
+        choices={playChoices}
+        nodes={graph.nodes}
+        startNodeId={playStartId}
+        selectedNodeId={selectedNodeId}
+        ignoreConditions={ignoreConditions}
+        onIgnoreConditions={setIgnoreConditions}
+        onChoose={choosePlayEdge}
+        onBack={() => goToStep(stepBack(playSession))}
+        onRestart={(startId) => startPlay(startId)}
+        onExit={exitPlay}
+      />}
       {graph && !filteredGraphNodes.length && <div className="canvas-filter-empty"><ListFilter size={24} /><strong>沒有符合條件的節點</strong><span>調整篩選條件，或重設為顯示全部。</span><button onClick={resetFilters}>重設篩選</button></div>}
     </section>
   )
