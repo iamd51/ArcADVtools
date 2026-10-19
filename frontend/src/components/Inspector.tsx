@@ -65,7 +65,7 @@ export function Inspector() {
         <section className="inspector-section fields-grid">
           <Field label="來源節點"><div className="token-field"><button onClick={() => source && selectNode(source.id)}>{source ? `${source.readable_id}　${source.title}` : '節點已遺失'}</button></div></Field>
           <Field label="目標節點"><div className="token-field"><button onClick={() => target && selectNode(target.id)}>{target ? `${target.readable_id}　${target.title}` : '節點已遺失'}</button></div></Field>
-          <Field label="連線類型"><select value={edge.edge_type} onChange={(event) => void updateEdge(edge.id, { edge_type: event.target.value })}><option value="normal">一般流程</option><option value="condition">條件分支</option></select></Field>
+          <Field label="連線類型"><select value={edge.edge_type} onChange={(event) => void updateEdge(edge.id, { edge_type: event.target.value })}><option value="normal">一般流程</option><option value="condition">條件分支</option><option value="choice">選項分支</option><option value="reference">關聯／待確認（不計入流程）</option></select></Field>
           <Field label="顯示標籤"><input value={edge.label} onChange={(event) => void updateEdge(edge.id, { label: event.target.value })} placeholder="例如：是、否、接受" /></Field>
           {(edge.edge_type === 'condition' || edge.condition_expression) && <Field label="條件運算式" wide><textarea rows={3} value={edge.condition_expression} onChange={(event) => void updateEdge(edge.id, { condition_expression: event.target.value })} placeholder="例如：has_key == true" /></Field>}
         </section>

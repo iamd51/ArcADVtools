@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   addEdge as addFlowEdge,
   applyNodeChanges,
@@ -15,7 +15,8 @@ import {
   type NodeChange,
   type ReactFlowInstance,
 } from '@xyflow/react'
-import { Check, Copy, Focus, GitBranch, Hand, Layers3, ListFilter, LockKeyhole, Maximize2, MousePointer2, Plus, RotateCcw, Scan } from 'lucide-react'
+import { Check, Copy, Focus, GitBranch, Hand, Layers3, ListFilter, LoaderCircle, LockKeyhole, Maximize2, MousePointer2, Network, Plus, RotateCcw, Scan, Undo2 } from 'lucide-react'
+import { computeLayout, estimateNodeSize, type LayoutDirection, type LayoutPosition } from '../autoLayout'
 import { getStoryNodeType, STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
 import { useStoryStore } from '../store'
 import type { GraphDensity, ProjectGraph, StoryNodeViewData } from '../types'
@@ -23,6 +24,19 @@ import { storyNodeTypes } from './StoryNodes'
 import '@xyflow/react/dist/style.css'
 
 type RouteDirection = 'downstream' | 'upstream' | 'connected'
+
+const LAYOUT_DIRECTION_KEY = 'story-planner-layout-direction'
+
+function readLayoutDirection(): LayoutDirection {
+  try { return localStorage.getItem(LAYOUT_DIRECTION_KEY) === 'DOWN' ? 'DOWN' : 'RIGHT' } catch { return 'RIGHT' }
+}
+
+function edgeAppearance(edgeType: string) {
+  if (edgeType === 'reference') return { type: 'default', animated: false, stroke: '#a3adbb', dash: '3 5' }
+  if (edgeType === 'condition') return { type: 'smoothstep', animated: true, stroke: '#64748b', dash: '5 5' }
+  if (edgeType === 'choice') return { type: 'smoothstep', animated: false, stroke: '#b7791f', dash: undefined }
+  return { type: 'default', animated: false, stroke: '#4b5563', dash: undefined }
+}
 
 const ROUTE_DIRECTION_LABELS: Record<RouteDirection, string> = {
   downstream: '起點與後續',
@@ -85,7 +99,18 @@ export function StoryCanvas() {
   const [routeOriginId, setRouteOriginId] = useState('')
   const [routeDirection, setRouteDirection] = useState<RouteDirection>('downstream')
   const [coverOnly, setCoverOnly] = useState(false)
-  const [openMenu, setOpenMenu] = useState<'density' | 'filter' | null>(null)
+  const [openMenu, setOpenMenu] = useState<'density' | 'filter' | 'layout' | null>(null)
+  const [layoutDirection, setLayoutDirection] = useState<LayoutDirection>(readLayoutDirection)
+  const [layoutByChapter, setLayoutByChapter] = useState(true)
+  const [layoutBusy, setLayoutBusy] = useState(false)
+  const [layoutUndo, setLayoutUndo] = useState<Map<string, LayoutPosition> | null>(null)
+  const [layoutError, setLayoutError] = useState('')
+  const applyNodePositions = useStoryStore((state) => state.applyNodePositions)
+  const canvasFocusRequest = useStoryStore((state) => state.canvasFocusRequest)
+  const requestCanvasFocus = useStoryStore((state) => state.requestCanvasFocus)
+  const [pendingFit, setPendingFit] = useState(false)
+  const shellRef = useRef<HTMLElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance<Node<StoryNodeViewData>, Edge> | null>(null)
 
   const characterOptions = useMemo(() => {
@@ -128,20 +153,58 @@ export function StoryCanvas() {
       data: { ...node, view_density: density },
       selected: node.id === selectedNodeId,
     })))
-    setEdges(graph.edges.filter((edge) => visibleIds.has(edge.source_node_id) && visibleIds.has(edge.target_node_id)).map((edge) => ({
-      id: edge.id,
-      source: edge.source_node_id,
-      target: edge.target_node_id,
-      label: edge.label,
-      selected: edge.id === selectedEdgeId,
-      type: edge.edge_type === 'condition' ? 'smoothstep' : 'default',
-      animated: edge.edge_type === 'condition',
-      style: { stroke: edge.edge_type === 'condition' ? '#64748b' : '#4b5563', strokeWidth: 1.5, strokeDasharray: edge.edge_type === 'condition' ? '5 5' : undefined },
-      markerEnd: { type: MarkerType.ArrowClosed, width: 15, height: 15, color: '#4b5563' },
-      labelStyle: { fill: '#334155', fontSize: 12, fontWeight: 600 },
-      labelBgStyle: { fill: '#ffffff', fillOpacity: 0.92 },
-    })))
+    setEdges(graph.edges.filter((edge) => visibleIds.has(edge.source_node_id) && visibleIds.has(edge.target_node_id)).map((edge) => {
+      const look = edgeAppearance(edge.edge_type)
+      return {
+        id: edge.id,
+        source: edge.source_node_id,
+        target: edge.target_node_id,
+        label: edge.label,
+        selected: edge.id === selectedEdgeId,
+        type: look.type,
+        animated: look.animated,
+        style: { stroke: look.stroke, strokeWidth: 1.5, strokeDasharray: look.dash },
+        markerEnd: { type: MarkerType.ArrowClosed, width: 15, height: 15, color: look.stroke },
+        labelStyle: { fill: '#334155', fontSize: 12, fontWeight: 600 },
+        labelBgStyle: { fill: '#ffffff', fillOpacity: 0.92 },
+      }
+    }))
   }, [density, filteredGraphNodes, graph, selectedEdgeId, selectedNodeId])
+
+  // Keep React Flow's zoom controls just right of the toolbar at every interface font size.
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    const toolbar = toolbarRef.current
+    if (!shell || !toolbar) return
+    const update = () => shell.style.setProperty('--canvas-controls-offset', `${toolbar.offsetLeft + toolbar.offsetWidth + 8}px`)
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(update)
+    observer.observe(toolbar)
+    return () => observer.disconnect()
+  }, [])
+
+  // Fit the view only after React Flow has received the new positions.
+  useEffect(() => {
+    if (!flowInstance || !nodes.length) return
+    if (canvasFocusRequest) {
+      const wanted = new Set(canvasFocusRequest)
+      const targets = nodes.filter((node) => wanted.has(node.id))
+      if (!targets.length) return
+      const frame = requestAnimationFrame(() => {
+        void flowInstance.fitView({ nodes: targets, padding: 0.12, minZoom: 0.2, maxZoom: 1, duration: 400 })
+        requestCanvasFocus(null)
+      })
+      return () => cancelAnimationFrame(frame)
+    }
+    if (pendingFit) {
+      const frame = requestAnimationFrame(() => {
+        void flowInstance.fitView({ nodes, padding: 0.08, minZoom: 0.2, maxZoom: 1, duration: 400 })
+        setPendingFit(false)
+      })
+      return () => cancelAnimationFrame(frame)
+    }
+  }, [canvasFocusRequest, flowInstance, nodes, pendingFit, requestCanvasFocus])
 
   const onNodesChange = useCallback((changes: NodeChange<Node<StoryNodeViewData>>[]) => {
     setNodes((current) => applyNodeChanges(changes, current))
@@ -175,6 +238,61 @@ export function StoryCanvas() {
     setOpenMenu(null)
   }
 
+  const runAutoLayout = async () => {
+    if (!graph || !filteredGraphNodes.length || layoutBusy) return
+    setLayoutBusy(true)
+    setLayoutError('')
+    try {
+      const chapterOrder = new Map(graph.chapters.map((chapter) => [chapter.id, chapter.sort_order]))
+      const measured = new Map(nodes.map((node) => [node.id, node.measured]))
+      const targets = [...filteredGraphNodes].sort((left, right) => (chapterOrder.get(left.chapter_id) ?? 0) - (chapterOrder.get(right.chapter_id) ?? 0))
+      const previous = new Map(targets.map((node) => [node.id, { x: node.position_x, y: node.position_y }]))
+      const origin = {
+        x: Math.min(...targets.map((node) => node.position_x)),
+        y: Math.min(...targets.map((node) => node.position_y)),
+      }
+      const positions = await computeLayout(
+        targets.map((node) => {
+          const size = measured.get(node.id)
+          return {
+            id: node.id,
+            group: layoutByChapter ? node.chapter_id : undefined,
+            size: size?.width && size?.height ? { width: size.width, height: size.height } : estimateNodeSize(node.node_type, density, Boolean(node.cover_url)),
+          }
+        }),
+        graph.edges.map((edge) => ({ source: edge.source_node_id, target: edge.target_node_id })),
+        { direction: layoutDirection, origin },
+      )
+      if (await applyNodePositions(positions)) {
+        setLayoutUndo(previous)
+        setOpenMenu(null)
+        setPendingFit(true)
+      } else {
+        setLayoutError('排版結果無法儲存，請稍後再試。')
+      }
+    } catch {
+      setLayoutError('自動排版失敗，節點位置沒有變更。')
+    } finally {
+      setLayoutBusy(false)
+    }
+  }
+
+  const undoAutoLayout = async () => {
+    if (!layoutUndo || layoutBusy) return
+    setLayoutBusy(true)
+    const ok = await applyNodePositions(layoutUndo)
+    setLayoutBusy(false)
+    if (ok) {
+      setLayoutUndo(null)
+      setPendingFit(true)
+    }
+  }
+
+  const chooseLayoutDirection = (value: LayoutDirection) => {
+    setLayoutDirection(value)
+    try { localStorage.setItem(LAYOUT_DIRECTION_KEY, value) } catch { /* Storage can be unavailable. */ }
+  }
+
   const focusSelected = () => {
     if (!flowInstance) return
     const edge = graph?.edges.find((item) => item.id === selectedEdgeId)
@@ -190,8 +308,8 @@ export function StoryCanvas() {
   }
 
   return (
-    <section className="canvas-shell" aria-label="劇情路線圖">
-      <div className="canvas-toolbar">
+    <section ref={shellRef} className="canvas-shell" aria-label="劇情路線圖">
+      <div ref={toolbarRef} className="canvas-toolbar">
         <button className={`tool-button ${mode === 'pan' ? 'active' : ''}`} title="拖曳畫布" onClick={() => setMode('pan')}><Hand size={17} /></button>
         <button className={`tool-button ${mode === 'select' ? 'active' : ''}`} title="選取節點與連線" onClick={() => setMode('select')}><MousePointer2 size={17} /></button>
         <span className="toolbar-divider" />
@@ -202,6 +320,23 @@ export function StoryCanvas() {
         <button className="tool-button" title="複製節點（Ctrl+D）" disabled={!selectedNodeId} onClick={() => void duplicateSelected()}><Copy size={16} /></button>
         <button className="tool-button" title="在完整頁面編輯節點" disabled={!selectedNodeId} onClick={() => openNodePage()}><Maximize2 size={16} /></button>
         <span className="toolbar-divider" />
+        <div className="canvas-tool-menu">
+          <button aria-label="自動排版" className={`tool-button ${openMenu === 'layout' ? 'active' : ''}`} title="自動排版" disabled={!graph?.nodes.length} onClick={() => setOpenMenu((value) => value === 'layout' ? null : 'layout')}>{layoutBusy ? <LoaderCircle className="spin" size={16} /> : <Network size={16} />}</button>
+          {openMenu === 'layout' && <div className="canvas-popover layout-popover">
+            <header><strong>自動排版</strong></header>
+            <p>依連線方向重新排列{activeFilterCount ? '目前篩選顯示的' : '全部'} <b>{filteredGraphNodes.length}</b> 個節點，分支與匯流會自動對齊。</p>
+            <div className="layout-direction" role="radiogroup" aria-label="排版方向">
+              {([['RIGHT', '由左到右'], ['DOWN', '由上到下']] as const).map(([value, label]) => <button key={value} role="radio" aria-checked={layoutDirection === value} className={layoutDirection === value ? 'active' : ''} onClick={() => chooseLayoutDirection(value)}>{label}</button>)}
+            </div>
+            <label className="cover-filter"><input type="checkbox" checked={layoutByChapter} onChange={(event) => setLayoutByChapter(event.target.checked)} />依章節分區排列</label>
+            {locked && <small className="layout-hint">位置已鎖定，請先解除鎖定再排版。</small>}
+            {layoutError && <small className="layout-hint error" role="alert">{layoutError}</small>}
+            <footer>
+              <button className="layout-undo" disabled={!layoutUndo || layoutBusy} onClick={() => void undoAutoLayout()}><Undo2 size={12} />復原上次排版</button>
+              <button className="layout-run" disabled={locked || layoutBusy || !filteredGraphNodes.length} onClick={() => void runAutoLayout()}>{layoutBusy ? <LoaderCircle className="spin" size={12} /> : <Network size={12} />}開始排版</button>
+            </footer>
+          </div>}
+        </div>
         <div className="canvas-tool-menu">
           <button className={`tool-button ${openMenu === 'density' ? 'active' : ''}`} title="節點顯示密度" onClick={() => setOpenMenu((value) => value === 'density' ? null : 'density')}><Layers3 size={16} /></button>
           {openMenu === 'density' && <div className="canvas-popover density-popover"><strong>節點顯示密度</strong>{([
@@ -250,7 +385,7 @@ export function StoryCanvas() {
         fitView={!canvasViewport}
         fitViewOptions={{ padding: 0.06, minZoom: 0.6, maxZoom: 1 }}
         zoomOnDoubleClick={false}
-        minZoom={0.35}
+        minZoom={0.2}
         maxZoom={1.6}
         proOptions={proOptions}
         deleteKeyCode={null}

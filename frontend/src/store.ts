@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { createChapter, createCharacter, createEdge, createLocation, createNode, createVariable, duplicateNode as cloneNode, fetchGraph, patchNode, removeChapter, removeCharacter, removeEdge, removeLocation, removeNode, removeVariable, saveVariableEffects, updateChapter, updateCharacter, updateEdge as patchEdge, updateLocation, updateVariable, validateProject } from './api'
+import { createChapter, createCharacter, createEdge, createLocation, createNode, createVariable, duplicateNode as cloneNode, fetchGraph, patchNode, removeChapter, removeCharacter, removeEdge, removeLocation, removeNode, removeVariable, saveNodePositions, saveVariableEffects, updateChapter, updateCharacter, updateEdge as patchEdge, updateLocation, updateVariable, validateProject } from './api'
 import { getStoryNodeType } from './nodeTypes'
 import type { Chapter, Character, Location, ProjectGraph, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
 
@@ -16,6 +16,7 @@ interface StoryState {
   nodePageReturnView: 'canvas' | 'revisions'
   revisionTargetId: string | null
   canvasViewport: CanvasViewport | null
+  canvasFocusRequest: string[] | null
   copiedNodeId: string | null
   saveStatus: SaveStatus
   issues: ValidationIssue[]
@@ -31,11 +32,13 @@ interface StoryState {
   openRevisionCenter: () => void
   closeRevisionCenter: () => void
   setCanvasViewport: (viewport: CanvasViewport) => void
+  requestCanvasFocus: (nodeIds: string[] | null) => void
   setSearch: (value: string) => void
   openResource: (section: RailSection, id?: string | null) => void
   updateNode: (id: string, updates: Partial<StoryNodeData>) => void
   updateEdge: (id: string, updates: Partial<StoryEdgeData>) => void
   moveNode: (id: string, x: number, y: number) => void
+  applyNodePositions: (positions: Map<string, { x: number; y: number }>) => Promise<boolean>
   addNode: (type?: StoryNodeData['node_type'], x?: number, y?: number) => Promise<void>
   copySelected: () => void
   pasteCopied: () => Promise<void>
@@ -110,6 +113,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   nodePageReturnView: 'canvas',
   revisionTargetId: null,
   canvasViewport: null,
+  canvasFocusRequest: null,
   copiedNodeId: null,
   saveStatus: 'saved',
   issues: [],
@@ -143,6 +147,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   openRevisionCenter: () => set({ workspaceView: 'revisions', revisionTargetId: null }),
   closeRevisionCenter: () => set({ workspaceView: 'canvas', nodePageReturnView: 'canvas', revisionTargetId: null }),
   setCanvasViewport: (canvasViewport) => set({ canvasViewport }),
+  requestCanvasFocus: (canvasFocusRequest) => set({ canvasFocusRequest }),
   setSearch: (search) => set({ search }),
   openResource: (activeRail, focusedResourceId = null) => set({ activeRail, focusedResourceId }),
   updateNode: (id, updates) => {
@@ -182,6 +187,25 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     }, 450)
   },
   moveNode: (id, x, y) => get().updateNode(id, { position_x: Math.round(x), position_y: Math.round(y) }),
+  applyNodePositions: async (positions) => {
+    const graph = get().graph
+    if (!graph || !positions.size) return false
+    const nodes = graph.nodes.map((node) => {
+      const next = positions.get(node.id)
+      return next ? { ...node, position_x: Math.round(next.x), position_y: Math.round(next.y) } : node
+    })
+    const next = { ...graph, nodes }
+    set({ graph: next, saveStatus: 'saving' })
+    persist(next)
+    try {
+      await saveNodePositions([...positions].map(([id, position]) => ({ id, position_x: Math.round(position.x), position_y: Math.round(position.y) })))
+      set({ saveStatus: 'saved' })
+      return true
+    } catch {
+      set({ saveStatus: 'error' })
+      return false
+    }
+  },
   addNode: async (type = 'scene', x = 430, y = 220) => {
     const graph = get().graph
     if (!graph) return

@@ -7,6 +7,7 @@ const reasonLabels: Record<ProjectBackup['reason'], string> = {
   automatic: '自動備份',
   manual: '手動備份',
   pre_restore: '復原前保護',
+  pre_import: '匯入前保護',
 }
 
 function formatDate(value: string) {
