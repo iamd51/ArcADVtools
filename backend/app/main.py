@@ -53,6 +53,7 @@ from .models import Attachment, Asset, AssetUsage, Chapter, Character, Location,
 from .projects import create_project, delete_custom_template, list_project_templates, save_custom_template
 from .resource_links import parse_character_names
 from .seed import PROJECT_ID as SEED_PROJECT_ID, seed_database
+from .story_import import MermaidParseError, parse_mermaid_document
 
 
 BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])).resolve()
@@ -518,6 +519,12 @@ NODE_TYPE_LABELS = {
 }
 ALLOWED_NODE_TYPES = set(NODE_TYPE_LABELS)
 NON_FLOW_NODE_TYPES = {"note", "info"}
+NODE_TYPE_PREFIXES = {
+    "scene": "SC", "choice": "CH", "condition": "IF", "battle": "BT", "minigame": "MG",
+    "cutscene": "CS", "junction": "JN", "ending": "ED", "note": "NT", "info": "NT",
+}
+EDGE_TYPE_LABELS = {"normal": "一般流程", "condition": "條件分支", "choice": "選項分支", "reference": "關聯／待確認"}
+NON_FLOW_EDGE_TYPES = {"reference"}
 EDGE_FIELDS = ["id", "source_node_id", "target_node_id", "label", "edge_type", "condition_expression"]
 SCRIPT_FIELDS = ["id", "node_id", "sort_order", "block_type", "speaker", "text", "expression", "command", "background", "sound", "notes"]
 ATTACHMENT_FIELDS = ["id", "node_id", "name", "mime_type", "size", "hash", "created_at"]
@@ -1429,6 +1436,9 @@ def post_edge(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         if not session.get(StoryNode, payload.get("source_node_id")) or not session.get(StoryNode, payload.get("target_node_id")):
             raise HTTPException(400, "Invalid node")
         values = {field: payload.get(field, "") for field in EDGE_FIELDS}
+        values["edge_type"] = values["edge_type"] or "normal"
+        if values["edge_type"] not in EDGE_TYPE_LABELS:
+            raise HTTPException(400, "Invalid edge type")
         edge = StoryEdge(**values)
         session.add(edge)
     return row_dict(edge, EDGE_FIELDS)
@@ -1440,6 +1450,9 @@ def patch_edge(edge_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         edge = session.get(StoryEdge, edge_id)
         if not edge:
             raise HTTPException(404, "Edge not found")
+        requested_type = str(payload.get("edge_type") or "")
+        if "edge_type" in payload and requested_type != edge.edge_type and (requested_type or "normal") not in EDGE_TYPE_LABELS:
+            raise HTTPException(400, "Invalid edge type")
         for field in ("label", "edge_type", "condition_expression"):
             if field in payload:
                 setattr(edge, field, str(payload[field] or ""))
@@ -1454,6 +1467,163 @@ def delete_edge(edge_id: str) -> dict[str, bool]:
             raise HTTPException(404, "Edge not found")
         session.delete(edge)
     return {"ok": True}
+
+
+@app.put("/api/projects/{project_id}/node-positions")
+def put_node_positions(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Save many canvas positions at once (used by automatic layout) in one transaction."""
+    raw_positions = payload.get("positions")
+    if not isinstance(raw_positions, list):
+        raise HTTPException(400, "positions must be a list")
+    positions: dict[str, tuple[int, int]] = {}
+    for item in raw_positions:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise HTTPException(400, "Each position needs a node id")
+        try:
+            positions[item["id"]] = (round(float(item["position_x"])), round(float(item["position_y"])))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(400, "Each position needs numeric coordinates") from exc
+    with SessionLocal.begin() as session:
+        require_project(session, project_id)
+        nodes = session.scalars(
+            select(StoryNode).join(Chapter, Chapter.id == StoryNode.chapter_id)
+            .where(Chapter.project_id == project_id, StoryNode.id.in_(positions))
+        ).all() if positions else []
+        if len(nodes) != len(positions):
+            raise HTTPException(400, "Some nodes do not belong to this project")
+        for node in nodes:
+            node.position_x, node.position_y = positions[node.id]
+        project = session.get(Project, project_id)
+        if project and nodes:
+            project.updated_at = now_iso()
+    return {"updated": len(positions)}
+
+
+@app.post("/api/projects/{project_id}/imports/mermaid/preview")
+def preview_mermaid_import(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with SessionLocal() as session:
+        require_project(session, project_id)
+    try:
+        return parse_mermaid_document(str(payload.get("text") or ""), str(payload.get("title") or "Mermaid 匯入"))
+    except MermaidParseError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def validated_import_diagrams(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    diagrams = payload.get("diagrams")
+    if not isinstance(diagrams, list):
+        raise HTTPException(400, "diagrams must be a list")
+    result: list[dict[str, Any]] = []
+    total_nodes = 0
+    for diagram in diagrams:
+        if not isinstance(diagram, dict) or not diagram.get("include", True):
+            continue
+        title = str(diagram.get("title") or "").strip()[:120]
+        if not title:
+            raise HTTPException(400, "Each imported chapter needs a title")
+        nodes = diagram.get("nodes")
+        edges = diagram.get("edges") or []
+        if not isinstance(nodes, list) or not nodes or not isinstance(edges, list):
+            raise HTTPException(400, f"「{title}」沒有可匯入的節點")
+        keys: set[str] = set()
+        clean_nodes: list[dict[str, Any]] = []
+        for index, node in enumerate(nodes):
+            if not isinstance(node, dict):
+                raise HTTPException(400, "Invalid node")
+            key = str(node.get("key") or "").strip()
+            if not key or key in keys:
+                raise HTTPException(400, f"「{title}」的節點代號重複或空白")
+            keys.add(key)
+            node_type = str(node.get("node_type") or "scene")
+            if node_type not in ALLOWED_NODE_TYPES or node_type == "info":
+                raise HTTPException(400, f"Invalid node type: {node_type}")
+            try:
+                x = round(float(node.get("position_x", (index % 6) * 240)))
+                y = round(float(node.get("position_y", (index // 6) * 180)))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(400, "Invalid node position") from exc
+            clean_nodes.append({
+                "key": key, "node_type": node_type, "position_x": x, "position_y": y,
+                "title": str(node.get("title") or key).strip()[:200] or key,
+                "summary": str(node.get("summary") or "")[:4000],
+                "developer_notes": str(node.get("developer_notes") or "")[:4000],
+            })
+        clean_edges: list[dict[str, str]] = []
+        for edge in edges:
+            if not isinstance(edge, dict):
+                raise HTTPException(400, "Invalid edge")
+            source, target = str(edge.get("source") or ""), str(edge.get("target") or "")
+            if source not in keys or target not in keys or source == target:
+                raise HTTPException(400, f"「{title}」有連線指向不存在的節點")
+            edge_type = str(edge.get("edge_type") or "normal")
+            if edge_type not in EDGE_TYPE_LABELS:
+                raise HTTPException(400, f"Invalid edge type: {edge_type}")
+            clean_edges.append({"source": source, "target": target, "edge_type": edge_type, "label": str(edge.get("label") or "")[:200]})
+        total_nodes += len(clean_nodes)
+        result.append({"title": title, "nodes": clean_nodes, "edges": clean_edges})
+    if not result:
+        raise HTTPException(400, "沒有勾選任何要匯入的流程圖")
+    if total_nodes > 1500:
+        raise HTTPException(400, "一次最多匯入 1500 個節點")
+    return result
+
+
+def next_readable_ids(existing: list[str]) -> dict[str, int]:
+    highest: dict[str, int] = {}
+    for readable_id in existing:
+        match = re.fullmatch(r"([A-Za-z]+)(\d+)", readable_id or "")
+        if match:
+            prefix = match.group(1).upper()
+            highest[prefix] = max(highest.get(prefix, 0), int(match.group(2)))
+    return highest
+
+
+@app.post("/api/projects/{project_id}/imports/mermaid")
+def commit_mermaid_import(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    diagrams = validated_import_diagrams(payload)
+    with SessionLocal() as session:
+        require_project(session, project_id)
+    backup = create_project_backup(project_id, "pre_import", force=True)
+    created_chapters: list[str] = []
+    created_nodes: list[str] = []
+    edge_count = 0
+    with SessionLocal.begin() as session:
+        existing_ids = list(session.scalars(
+            select(StoryNode.readable_id).join(Chapter, Chapter.id == StoryNode.chapter_id).where(Chapter.project_id == project_id)
+        ))
+        counters = next_readable_ids(existing_ids)
+        sort_order = max(session.scalars(select(Chapter.sort_order).where(Chapter.project_id == project_id)).all(), default=-1)
+        for diagram in diagrams:
+            sort_order += 1
+            chapter = Chapter(id=f"chapter-{uuid.uuid4()}", project_id=project_id, title=diagram["title"], summary="由 Mermaid 流程圖匯入", sort_order=sort_order, status="draft")
+            session.add(chapter)
+            created_chapters.append(chapter.id)
+            node_ids: dict[str, str] = {}
+            for item in diagram["nodes"]:
+                prefix = NODE_TYPE_PREFIXES[item["node_type"]]
+                counters[prefix] = counters.get(prefix, 0) + 1
+                node = StoryNode(
+                    id=f"node-{uuid.uuid4()}", chapter_id=chapter.id, readable_id=f"{prefix}{counters[prefix]:03d}",
+                    node_type=item["node_type"], title=item["title"], summary=item["summary"], purpose="", status="draft",
+                    position_x=item["position_x"], position_y=item["position_y"], location_id=None, location="", time="",
+                    characters="", developer_notes=item["developer_notes"], cover_url="", condition_expression="",
+                )
+                session.add(node)
+                node_ids[item["key"]] = node.id
+                created_nodes.append(node.id)
+            session.flush()
+            for node_id in node_ids.values():
+                record_node_revision(session, node_id, "由 Mermaid 流程圖匯入建立")
+            for edge in diagram["edges"]:
+                session.add(StoryEdge(
+                    id=f"edge-{uuid.uuid4()}", source_node_id=node_ids[edge["source"]], target_node_id=node_ids[edge["target"]],
+                    label=edge["label"], edge_type=edge["edge_type"], condition_expression="",
+                ))
+                edge_count += 1
+        project = session.get(Project, project_id)
+        if project:
+            project.updated_at = now_iso()
+    return {"chapter_ids": created_chapters, "node_ids": created_nodes, "edge_count": edge_count, "backup_id": backup.get("id")}
 
 
 @app.get("/api/nodes/{node_id}/document")
@@ -2006,6 +2176,8 @@ def project_issues(data: dict[str, Any]) -> list[dict[str, str]]:
         if source not in node_ids or target not in node_ids:
             issues.append({"code": "失效跳轉", "severity": "error", "entity_id": source if source in node_ids else target, "message": f"連線 {edge['id']} 指向不存在的節點。"})
             continue
+        if edge.get("edge_type") in NON_FLOW_EDGE_TYPES:
+            continue
         outgoing[source].append(target)
         incoming[target] += 1
     formal_nodes = [node for node in nodes if node["node_type"] not in NON_FLOW_NODE_TYPES]
@@ -2283,7 +2455,7 @@ def offline_html(data: dict[str, Any]) -> str:
     .map-toolbar span{margin-left:auto;color:#718096;font-size:11px}.map-toolbar button{border:1px solid #dce4ed;background:#fff;padding:6px 10px}
     .map-viewport{height:calc(100vh - 210px);min-height:480px;overflow:hidden;background-color:#fbfcfe;background-image:linear-gradient(#e9eef5 1px,transparent 1px),linear-gradient(90deg,#e9eef5 1px,transparent 1px);background-size:24px 24px}
     .map-viewport svg{display:block;width:100%;height:100%;cursor:grab;touch-action:none;user-select:none}.map-viewport svg.dragging{cursor:grabbing}
-    .route-edge{fill:none;stroke:#8795a8;stroke-width:2}.route-edge.condition{stroke:#d38a13;stroke-dasharray:7 5}.route-edge-label rect{fill:#fff;stroke:#d6dee8}.route-edge-label text{font-size:11px;fill:#526075;text-anchor:middle}
+    .route-edge{fill:none;stroke:#8795a8;stroke-width:2}.route-edge.condition{stroke:#d38a13;stroke-dasharray:7 5}.route-edge.reference{stroke:#a3adbb;stroke-dasharray:3 5}.route-edge-label rect{fill:#fff;stroke:#d6dee8}.route-edge-label text{font-size:11px;fill:#526075;text-anchor:middle}
     .route-node{cursor:pointer;outline:none}.route-node .node-card{fill:#fff;stroke-width:2;filter:drop-shadow(0 5px 9px #243b5320)}
     .route-node:hover .node-card,.route-node:focus .node-card{stroke-width:3;filter:drop-shadow(0 8px 13px #176fe535)}
     .route-node .node-id{font-size:11px;font-weight:700}.route-node .node-title{font-size:14px;font-weight:700;fill:#172033}.route-node .node-summary{font-size:10px;fill:#657286}
@@ -2441,7 +2613,7 @@ def offline_html(data: dict[str, Any]) -> str:
         const targetX=target.x;
         const targetY=target.y+NODE_H/2;
         const bend=Math.max(75,Math.abs(targetX-sourceX)*0.45);
-        edgeLayer.appendChild(svgElement('path',{class:'route-edge '+(edge.edge_type==='condition'?'condition':''),d:'M '+sourceX+' '+sourceY+' C '+(sourceX+bend)+' '+sourceY+', '+(targetX-bend)+' '+targetY+', '+targetX+' '+targetY,'marker-end':'url(#routeArrow)'}));
+        edgeLayer.appendChild(svgElement('path',{class:'route-edge '+(edge.edge_type==='condition'||edge.edge_type==='reference'?edge.edge_type:''),d:'M '+sourceX+' '+sourceY+' C '+(sourceX+bend)+' '+sourceY+', '+(targetX-bend)+' '+targetY+', '+targetX+' '+targetY,'marker-end':'url(#routeArrow)'}));
         const label=edge.label||edge.condition_expression;
         if(label){
           const centerX=(sourceX+targetX)/2;
@@ -2971,7 +3143,7 @@ def build_project_backup(project_id: str, reason: str, *, force: bool) -> dict[s
         "project_id": project_id,
         "project_name": project_name,
         "created_at": now.isoformat(),
-        "reason": reason if reason in {"automatic", "manual", "pre_restore"} else "manual",
+        "reason": reason if reason in {"automatic", "manual", "pre_restore", "pre_import"} else "manual",
         "filename": filename,
         "source_signature": signature,
         "size": archive_path.stat().st_size,

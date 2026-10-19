@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { ArchiveRestore, BookOpenText, CheckCircle2, ChevronDown, Download, FileDown, FileSpreadsheet, FileText, Globe2, HardDriveDownload, Image as ImageIcon, LoaderCircle, MapPin, MessageSquareText, Paperclip, Plus, Save, Search, Users, Variable as VariableIcon, X } from 'lucide-react'
+import { ArchiveRestore, BookOpenText, CheckCircle2, ChevronDown, Download, FileDown, FileSpreadsheet, FileText, GitBranchPlus, Globe2, HardDriveDownload, Image as ImageIcon, LoaderCircle, MapPin, MessageSquareText, Paperclip, Plus, Save, Search, Users, Variable as VariableIcon, X } from 'lucide-react'
 import { publishToFigma, restoreProject, searchProject } from '../api'
 import { STORY_NODE_TYPE_OPTIONS } from '../nodeTypes'
 import { useStoryStore } from '../store'
@@ -7,6 +7,7 @@ import type { RailSection } from '../store'
 import type { SearchResult, SearchResultKind } from '../types'
 import { ProjectManager } from './ProjectManager'
 
+const MermaidImportDialog = lazy(() => import('./MermaidImportDialog').then((module) => ({ default: module.MermaidImportDialog })))
 const GoogleSheetsPublishDialog = lazy(() => import('./GoogleSheetsPublishDialog').then((module) => ({ default: module.GoogleSheetsPublishDialog })))
 
 const searchKindLabels: Record<SearchResultKind, string> = {
@@ -38,6 +39,9 @@ export function TopBar() {
   const addNode = useStoryStore((state) => state.addNode)
   const forceSave = useStoryStore((state) => state.forceSave)
   const runValidation = useStoryStore((state) => state.runValidation)
+  const loadGraph = useStoryStore((state) => state.load)
+  const requestCanvasFocus = useStoryStore((state) => state.requestCanvasFocus)
+  const [importOpen, setImportOpen] = useState(false)
   const [newMenuOpen, setNewMenuOpen] = useState(false)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [restoring, setRestoring] = useState(false)
@@ -152,6 +156,7 @@ export function TopBar() {
         {newMenuOpen && (
           <div className="dropdown-menu new-node-menu">
             {STORY_NODE_TYPE_OPTIONS.map((item) => <button key={item.value} onClick={() => { void addNode(item.value); setNewMenuOpen(false) }}><i style={{ background: item.color }} /><span><strong>{item.label}</strong><small>{item.description}</small></span></button>)}
+            <button className="new-node-import" onClick={() => { setImportOpen(true); setNewMenuOpen(false) }}><GitBranchPlus size={16} /><span><strong>從 Mermaid 流程圖匯入…</strong><small>貼上 Notion 規劃，自動產生節點、連線並排版</small></span></button>
           </div>
         )}
       </div>
@@ -183,6 +188,12 @@ export function TopBar() {
         <time>{new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}</time>
       </div>
       {figmaNotice && <div className={`figma-publish-notice ${figmaNotice.error ? 'error' : ''}`} role="status" aria-live="polite"><FigmaMark size={16} /><span>{figmaNotice.message}</span><button title="關閉通知" onClick={() => setFigmaNotice(null)}><X size={14} /></button></div>}
+      {importOpen && graph && <Suspense fallback={null}><MermaidImportDialog graph={graph} onBeforeImport={forceSave} onClose={() => setImportOpen(false)} onImported={async (result) => {
+        await loadGraph()
+        if (result.node_ids[0]) selectNode(result.node_ids[0])
+        requestCanvasFocus(result.node_ids)
+        setImportOpen(false)
+      }} /></Suspense>}
       {googleSheetsOpen && graph && <Suspense fallback={null}><GoogleSheetsPublishDialog projectId={graph.project.id} projectName={graph.project.name} onBeforePublish={forceSave} onClose={() => setGoogleSheetsOpen(false)} /></Suspense>}
     </header>
   )

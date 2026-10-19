@@ -5,10 +5,13 @@ export default defineConfig({
   plugins: [react()],
   build: {
     assetsDir: 'app-static',
+    // The ELK layout engine (~1.4 MB) is its own lazily loaded chunk, fetched only when layout runs.
+    chunkSizeWarningLimit: 1600,
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (id.indexOf('node_modules') < 0) return undefined
+          if (id.indexOf('elkjs') >= 0) return 'layout'
           if (id.indexOf('@tiptap') >= 0 || id.indexOf('prosemirror') >= 0) return 'editor'
           if (id.indexOf('@xyflow') >= 0 || id.indexOf('d3-') >= 0) return 'flow'
           if (id.indexOf('lucide-react') >= 0) return 'icons'

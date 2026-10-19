@@ -38,6 +38,15 @@
 - 自訂模板只保存章節、節點識別碼與類型、畫布位置、路線條件、變數及節點旗標效果。套用時會重新映射所有章節、節點、連線、變數與效果 ID，避免新舊專案產生跨專案身分碰撞；正文、腳本、角色地點、素材與附件不進入模板邊界。
 - 自訂模板 JSON 目前為 format version 2。未標版本的舊模板會逐版原子升級並補上旗標效果陣列；高於應用支援版本的模板只提供檢視與刪除，不允許建立專案。
 
+## 匯入與自動排版
+
+- `backend/app/story_import.py` 是不碰資料庫的純解析器：從 Markdown（含 Notion 匯出）找出 ` ```mermaid ` 區塊，或直接讀取 `flowchart`／`graph` 原始碼，轉成「章節 → 節點 → 連線」的匯入計畫，並推斷節點與連線類型。
+- `POST /api/projects/{id}/imports/mermaid/preview` 只回傳計畫；前端讓使用者勾選流程圖、改章名與節點類型，再以 ELK 計算座標，`POST /api/projects/{id}/imports/mermaid` 重新驗證整份計畫後，在單一 transaction 中建立新章節、節點（含首個版本快照）與連線。寫入前先建立 `pre_import` 專案備份。
+- 可讀編號沿用既有前綴（SC、CH、IF…），接續專案中各前綴的最大號碼，避免與既有節點重複。
+- 連線新增 `reference`（關聯／待確認）類型，對應 Mermaid 虛線；流程檢查略過此類連線，HTML 匯出以淺灰虛線呈現。
+- 自動排版在前端執行：`frontend/src/autoLayout.ts` 以 elkjs 的 layered 演算法排列節點，依章節分組後依序堆疊；節點尺寸優先使用 React Flow 實際量測值。elkjs 打包在獨立的 `layout` chunk，只有第一次排版或匯入時才下載。
+- `PUT /api/projects/{id}/node-positions` 在單一 transaction 中批次更新座標，確認所有節點都屬於該專案；座標變更不產生節點版本，與拖曳節點一致。
+
 ## 匯出
 
 - HTML：單一 `index.html` 內嵌 CSS、JS 與 JSON，能直接以 `file://` 開啟；節點封面的圖片標註會在閱讀頁疊加呈現。

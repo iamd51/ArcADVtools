@@ -289,7 +289,7 @@ export interface ProjectBackup {
   project_id: string
   project_name: string
   created_at: string
-  reason: 'automatic' | 'manual' | 'pre_restore'
+  reason: 'automatic' | 'manual' | 'pre_restore' | 'pre_import'
   filename: string
   size: number
   download_url: string
@@ -323,4 +323,45 @@ export interface SearchResult {
   subtitle: string
   excerpt: string
   thumbnail_url?: string
+}
+
+export interface MermaidImportNode {
+  key: string
+  title: string
+  summary: string
+  node_type: StoryNodeType
+  shape: string
+  classes: string[]
+  developer_notes: string
+  position_x?: number
+  position_y?: number
+}
+
+export interface MermaidImportEdge {
+  source: string
+  target: string
+  label: string
+  edge_type: 'normal' | 'condition' | 'reference'
+}
+
+export interface MermaidImportDiagram {
+  index: number
+  title: string
+  direction: 'RIGHT' | 'DOWN'
+  include: boolean
+  nodes: MermaidImportNode[]
+  edges: MermaidImportEdge[]
+  warnings: string[]
+}
+
+export interface MermaidImportPlan {
+  diagrams: MermaidImportDiagram[]
+  warnings: string[]
+}
+
+export interface MermaidImportResult {
+  chapter_ids: string[]
+  node_ids: string[]
+  edge_count: number
+  backup_id?: string
 }

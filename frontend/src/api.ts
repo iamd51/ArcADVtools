@@ -1,6 +1,6 @@
 import { seedGraph, seedScripts } from './data/seed'
 import { clearDocumentRecoveryDraft, clearProjectRecoveryDrafts, clearScriptRecoveryDraft, getProjectRecoveryDrafts } from './recoveryDrafts'
-import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, GoogleSheetsPublishResult, GoogleSheetsStatus, ImageAnnotation, ImageAnnotationDocument, Location, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, RecoveryStatus, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
+import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, GoogleSheetsPublishResult, GoogleSheetsStatus, ImageAnnotation, ImageAnnotationDocument, Location, MermaidImportPlan, MermaidImportResult, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, RecoveryStatus, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
 
 let activeProjectId = localStorage.getItem('story-planner-active-project') || 'project-yumachi'
 
@@ -417,4 +417,16 @@ export async function publishToGoogleSheets(
     method: 'POST',
     body: JSON.stringify({ mode, spreadsheet_id: spreadsheetId }),
   })
+}
+
+export async function saveNodePositions(positions: { id: string; position_x: number; position_y: number }[]): Promise<void> {
+  await request(`/api/projects/${activeProjectId}/node-positions`, { method: 'PUT', body: JSON.stringify({ positions }) })
+}
+
+export async function previewMermaidImport(text: string, title?: string): Promise<MermaidImportPlan> {
+  return request<MermaidImportPlan>(`/api/projects/${activeProjectId}/imports/mermaid/preview`, { method: 'POST', body: JSON.stringify({ text, title }) })
+}
+
+export async function commitMermaidImport(plan: MermaidImportPlan): Promise<MermaidImportResult> {
+  return request<MermaidImportResult>(`/api/projects/${activeProjectId}/imports/mermaid`, { method: 'POST', body: JSON.stringify(plan) })
 }
