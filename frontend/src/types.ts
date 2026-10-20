@@ -289,7 +289,7 @@ export interface ProjectBackup {
   project_id: string
   project_name: string
   created_at: string
-  reason: 'automatic' | 'manual' | 'pre_restore' | 'pre_import'
+  reason: 'automatic' | 'manual' | 'pre_restore' | 'pre_import' | 'pre_agent'
   filename: string
   size: number
   download_url: string
