@@ -57,13 +57,15 @@ GUIDE = """# 敘事工坊（ArcNote）路線圖寫法
 3. preview_import：檢查預覽與問題（缺少的角色、死路、未定義變數）並修正後重新預覽。
 4. 向使用者摘要預覽內容並取得同意，再 commit_import。
 5. 要修改既有的路線圖（插入選項、改內容、改接線、調整旗標、刪除節點）時，用 preview_changes 送出一批變更，確認後 apply_changes。
-6. 寫入後用 validate_flow 檢查，必要時回報需要人工決定的地方。不要擅自改寫或刪減大綱中已定案的內容；資訊不足時用 note 節點標示待確認。
+6. 寫入後用 validate_flow 檢查結構，再用 explore_routes 實際走遍所有選項與旗標組合：確認每個結局都到得了、沒有永遠選不到的選項或卡住的死路；
+   需要重現某條路線時用 simulate_route。發現問題就用 preview_changes 提出修正。
+7. 向使用者回報結果與需要人工決定的地方。不要擅自改寫或刪減大綱中已定案的內容；資訊不足時用 note 節點標示待確認。
 """
 
 SERVER_INSTRUCTIONS = (
     "敘事工坊（ArcNote）遊戲劇情路線圖。先呼叫 get_project_overview；要從大綱建立路線圖時，把整份大綱整理成一份 plan，"
     "用 preview_import 預覽、修正問題、取得使用者同意後再 commit_import。要修改既有節點與連線時，用 get_node／get_route 了解現況，"
-    "再以 preview_changes 預覽一批變更、經同意後 apply_changes。每次寫入前都會自動備份，使用者可一鍵復原。完整寫法見資源 arcnote://guide。"
+    "再以 preview_changes 預覽一批變更、經同意後 apply_changes。寫入後用 explore_routes／simulate_route 以試玩引擎驗證路線與旗標。每次寫入前都會自動備份，使用者可一鍵復原。完整寫法見資源 arcnote://guide。"
 )
 
 
@@ -488,6 +490,37 @@ class McpServer:
             return {"summary": summary, "created": created, "updated": updated, "deleted": result["deleted_nodes"],
                     "backup_id": result["backup_id"], "issues_in_changed_nodes": issues,
                     "note": "使用者可以在敘事工坊畫面上一鍵復原，或在備份中心還原「AI 修改前保護」備份。"}
+
+        @tool("simulate_route", "試玩一條路線",
+              "用與敘事工坊試玩模式相同的引擎走一條路線，回傳每一步的節點、旗標變化與停下的原因。"
+              "choices 依序填每個岔路要選的項目：選項標籤（例如「是」「追上去」）、目標節點 readable_id，或第幾個選項（1 起算）。"
+              "只有一個出口的節點會自動往下走。條件不成立的選項會停下並說明原因（除非 ignore_conditions 為 true）。",
+              {"properties": {
+                  "start": {"type": "string", "description": "起點節點（省略時為 SC001 或第一個沒有入口的節點）"},
+                  "choices": {"type": "array", "items": {"type": ["string", "integer"]}},
+                  "ignore_conditions": {"type": "boolean", "default": False},
+                  "auto_continue": {"type": "boolean", "default": True, "description": "最後一個選擇之後是否繼續走過只有一個出口的節點"},
+              }, "additionalProperties": False}, True)
+        def simulate_route(arguments: dict[str, Any]) -> dict[str, Any]:
+            return self.backend.run_playthrough(self._project_id(), {"kind": "simulate", **arguments})
+
+        @tool("explore_routes", "驗證所有路線",
+              "從起點自動走遍所有可選的分支與旗標組合（廣度優先），回報：到得了的結局與一條範例路線、到不了的結局、"
+              "沒有出口的死路、從未走到的節點、在任何情況下都選不到的選項（通常是旗標設錯或設定時機太晚）、無法判斷的條件。"
+              "提供 goal 時另外回傳到達該節點的最短路線。",
+              {"properties": {
+                  "start": {"type": "string"}, "goal": {"type": "string", "description": "想確認能否到達的節點"},
+                  "max_states": {"type": "integer", "minimum": 10, "maximum": 20000, "default": 5000},
+              }, "additionalProperties": False}, True)
+        def explore_routes(arguments: dict[str, Any]) -> dict[str, Any]:
+            result = self.backend.run_playthrough(self._project_id(), {"kind": "explore", **arguments})
+            problems = len(result["endings_unreachable"]) + len(result["dead_ends"]) + len(result["choices_never_available"]) + len(result["unjudgeable_conditions"])
+            result["summary"] = (
+                f"走過 {result['states_explored']} 種狀態，到達 {len(result['endings_reached'])} 個結局"
+                + (f"，發現 {problems} 個需要確認的地方" if problems else "，沒有發現問題")
+                + ("（已達上限，結果可能不完整）" if result["truncated"] else "")
+            )
+            return result
 
     # ------------------------------------------------------------------ summaries
     @staticmethod

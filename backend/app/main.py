@@ -4311,3 +4311,50 @@ def apply_agent_changes(project_id: str, operations: list[dict[str, Any]], finge
         "edge_changes": edge_changes, "backup_id": backup.get("id"),
     }
 
+
+# ---------------------------------------------------------------------------
+# Route verification with the shared playthrough engine (run under Node.js)
+# ---------------------------------------------------------------------------
+
+PLAYTHROUGH_RUNNER_PATH = BUNDLE_ROOT / "backend" / "app" / "playthrough_runner.mjs"
+
+
+def node_runtime() -> str | None:
+    """Prefer the Node.js that ships with Playwright (also inside the installer), then a system Node."""
+    override = os.environ.get("ARCNOTE_NODE", "").strip()
+    if override and Path(override).is_file():
+        return override
+    try:
+        from playwright._impl._driver import compute_driver_executable
+
+        found = compute_driver_executable()
+        candidate = Path(found[0] if isinstance(found, (tuple, list)) else found)
+        if candidate.is_file():
+            return str(candidate)
+    except Exception:
+        pass
+    return shutil.which("node")
+
+
+def run_playthrough(project_id: str, task: dict[str, Any]) -> dict[str, Any]:
+    node = node_runtime()
+    if not node:
+        raise HTTPException(503, "找不到 Node.js 執行環境，無法執行路線驗證。請重新安裝敘事工坊，或安裝 Node.js。")
+    with SessionLocal() as session:
+        graph = graph_data(session, project_id)
+    payload = json.dumps({"graph": graph, "task": task}, ensure_ascii=False, default=str)
+    try:
+        completed = subprocess.run(
+            [node, str(PLAYTHROUGH_RUNNER_PATH)], input=payload.encode("utf-8"), capture_output=True, timeout=60,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(504, "路線驗證超過 60 秒，請縮小範圍（指定起點或降低 max_states）。") from exc
+    try:
+        output = json.loads(completed.stdout.decode("utf-8") or "{}")
+    except ValueError as exc:
+        raise HTTPException(500, f"路線驗證失敗：{completed.stderr.decode('utf-8', errors='replace')[:400]}") from exc
+    if not output.get("ok"):
+        raise HTTPException(400, str(output.get("error") or "路線驗證失敗"))
+    return output["result"]
+

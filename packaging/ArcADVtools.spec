@@ -20,6 +20,7 @@ datas = [
     (str(root / "backend" / "migrations"), "backend/migrations"),
     (str(root / "backend" / "alembic.ini"), "backend"),
     (str(root / "backend" / "app" / "playthrough_engine.mjs"), "backend/app"),
+    (str(root / "backend" / "app" / "playthrough_runner.mjs"), "backend/app"),
 ] + sample_datas
 hiddenimports = collect_submodules("uvicorn") + collect_submodules("webview")
 
