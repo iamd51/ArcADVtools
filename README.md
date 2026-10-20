@@ -30,7 +30,7 @@ Windows 可直接雙擊 [啟動敘事工坊.bat](啟動敘事工坊.bat)。程�
 
 若啟動失敗，命令視窗會保留錯誤訊息；詳細原因會寫入根目錄的 `launcher-error.log`，API 與網頁服務的輸出則分別位於 `api-error.log`、`web-error.log`。
 
-`0.1.7` 正式候選安裝版位於 `packaging/installer/ArcADVtools-Setup-0.1.7.exe`。安裝後不需要另外安裝 Python 或 Node；啟動時會使用 Windows WebView2 顯示獨立桌面視窗，不會開啟瀏覽器分頁。安裝版資料保存在 `%LOCALAPPDATA%\ArcADVtools`，解除安裝不會刪除使用者專案。完整更新內容見 [v0.1.7 更新說明](docs/releases/v0.1.7.md)。
+`0.1.8` 安裝版在執行 `.\packaging\build_windows.ps1` 後產生於 `packaging/installer/ArcADVtools-Setup-0.1.8.exe`。安裝後不需要另外安裝 Python 或 Node；啟動時會使用 Windows WebView2 顯示獨立桌面視窗，不會開啟瀏覽器分頁。安裝版資料保存在 `%LOCALAPPDATA%\ArcADVtools`，解除安裝不會刪除使用者專案。完整更新內容見 [v0.1.8 更新說明](docs/releases/v0.1.8.md)。
 
 開發模式也可使用：
 
@@ -187,8 +187,8 @@ npm run test:performance
 建立 `v*` 標籤並推送後，`Windows Release` workflow 會重新建置及驗證安裝包，然後建立附帶版本說明的 GitHub Release：
 
 ```powershell
-git tag v0.1.7
-git push origin v0.1.7
+git tag v0.1.8
+git push origin v0.1.8
 ```
 
 ## 專案資料與安全性

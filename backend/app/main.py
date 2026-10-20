@@ -86,7 +86,7 @@ BACKUPS_ROOT.mkdir(parents=True, exist_ok=True)
 FIGMA_PUBLISH_ROOT.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_BACKUP_SETTINGS = {"enabled": True, "interval_minutes": 10, "retention_count": 20}
-APP_VERSION = "0.1.7"
+APP_VERSION = "0.1.8"
 BACKUP_LOCK = threading.Lock()
 DESKTOP_SESSION_LOCK = threading.Lock()
 GOOGLE_OAUTH_LOCK = threading.Lock()
