@@ -54,6 +54,8 @@
 - `/mcp` 只接受 Host 為 127.0.0.1／localhost、且沒有 Origin 或 Origin 為本機的請求，防止 DNS rebinding 與網頁跨站呼叫。權限（off／read／write）存在資料目錄的 `.storyplanner-mcp-settings.json`。
 - 寫入工具不提供逐一建立節點：代理送出整份 plan，`preview_import` 驗證並快取（一小時、最多 20 份），`commit_import` 交給與畫面匯入相同的 `commit_story_import`（自動備份、單一 transaction、只新增章節）。匯入計畫支援連線條件、變數宣告、節點旗標效果與跨章連線；沒有座標時由 `story_layout.py` 做簡易分層排版。
 - 寫入後記錄 agent event；前端 `AgentChangeWatcher` 每 2.5 秒輪詢，偵測到新事件就先儲存未送出的編輯、重新載入並聚焦新節點，通知中的「復原」會還原該次的 `pre_import` 備份。
+- 修改既有路線圖由 `backend/app/agent_edits.py` 規劃：在 `graph_data` 的副本上依序套用 changes、解析 readable_id 與新節點 key、為新節點找不重疊的位置，並比較套用前後的流程問題。`apply_agent_changes` 先比對預覽時的路線圖指紋，不同就拒絕，再建立 `pre_agent` 備份並在單一 transaction 中重播操作；被修改的節點前後各記一個版本。
+- 前端收到代理事件時呼叫 `flushPendingEdits`：只送出尚未儲存的正文草稿、最後一筆 debounce 中的節點／連線與旗標，而不是像 `forceSave` 重送全部節點，避免用舊畫面覆蓋代理的修改。
 - `backend/mcp_stdio.py` 是只用標準函式庫的 stdio 轉接器，封裝為主控台程式 `ArcADVtools-mcp.exe`，把每行 JSON-RPC 轉送到執行中的 `/mcp`；敘事工坊未開啟時仍完成 initialize，工具呼叫則回報需要先開啟程式。
 
 ## 試玩模式

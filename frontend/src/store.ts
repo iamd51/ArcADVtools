@@ -60,12 +60,16 @@ interface StoryState {
   deleteVariable: (id: string) => Promise<void>
   updateVariableEffects: (nodeId: string, effects: VariableEffect[]) => void
   forceSave: () => Promise<void>
+  flushPendingEdits: () => Promise<void>
   runValidation: () => Promise<void>
   closeIssues: () => void
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let edgeSaveTimer: ReturnType<typeof setTimeout> | undefined
+// The node / edge whose debounced save is still pending, so a targeted flush never rewrites other records.
+let pendingNodeId: string | null = null
+let pendingEdgeId: string | null = null
 const effectSaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const dirtyEffectNodes = new Set<string>()
 
@@ -164,7 +168,9 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     set({ graph: next, saveStatus: 'saving' })
     persist(next)
     if (saveTimer) clearTimeout(saveTimer)
+    pendingNodeId = id
     saveTimer = setTimeout(async () => {
+      pendingNodeId = null
       const node = get().graph?.nodes.find((item) => item.id === id)
       if (!node) return
       try { await patchNode(node); set({ saveStatus: 'saved' }) }
@@ -179,7 +185,9 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     const nextEdge = { ...edge, ...updates }
     set({ graph: { ...graph, edges: graph.edges.map((item) => item.id === id ? nextEdge : item) }, saveStatus: 'saving' })
     if (edgeSaveTimer) clearTimeout(edgeSaveTimer)
+    pendingEdgeId = id
     edgeSaveTimer = setTimeout(async () => {
+      pendingEdgeId = null
       const current = get().graph?.edges.find((item) => item.id === id)
       if (!current) return
       try { await patchEdge(current); set({ saveStatus: 'saved' }) }
@@ -408,6 +416,35 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     } catch {
       set({ saveStatus: 'error' })
     }
+  },
+  flushPendingEdits: async () => {
+    // Save only what the user has not sent yet (editor drafts, the last debounced node/edge, dirty flags).
+    // Unlike forceSave this never re-sends every node, so changes made elsewhere (e.g. by an AI agent) survive.
+    const editorFlushes: Promise<void>[] = []
+    window.dispatchEvent(new CustomEvent('arcnote:flush-editors', { detail: { promises: editorFlushes } }))
+    await Promise.allSettled(editorFlushes)
+    const graph = get().graph
+    if (!graph) return
+    const saves: Promise<unknown>[] = []
+    if (saveTimer && pendingNodeId) {
+      clearTimeout(saveTimer)
+      const node = graph.nodes.find((item) => item.id === pendingNodeId)
+      if (node) saves.push(patchNode(node))
+    }
+    if (edgeSaveTimer && pendingEdgeId) {
+      clearTimeout(edgeSaveTimer)
+      const edge = graph.edges.find((item) => item.id === pendingEdgeId)
+      if (edge) saves.push(patchEdge(edge))
+    }
+    saveTimer = undefined
+    edgeSaveTimer = undefined
+    pendingNodeId = null
+    pendingEdgeId = null
+    effectSaveTimers.forEach(clearTimeout)
+    effectSaveTimers.clear()
+    saves.push(...[...dirtyEffectNodes].map((nodeId) => saveVariableEffects(nodeId, graph.variable_effects.filter((effect) => effect.node_id === nodeId))))
+    dirtyEffectNodes.clear()
+    await Promise.allSettled(saves)
   },
   runValidation: async () => set({ issues: await validateProject(), issuePanelOpen: true }),
   closeIssues: () => set({ issuePanelOpen: false }),

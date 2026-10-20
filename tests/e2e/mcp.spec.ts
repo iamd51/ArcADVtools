@@ -58,3 +58,37 @@ test('an AI agent connected over MCP adds chapters that appear live and can be u
   await expect(page.locator('.mcp-settings').getByRole('radio', { name: /關閉/ })).toHaveAttribute('aria-checked', 'true')
   expect(errors).toEqual([])
 })
+
+test('agent edits to existing nodes refresh live without overwriting what the user is typing', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /專案：/ })).toBeVisible()
+  expect((await page.request.put('/api/mcp/settings', { data: { mode: 'write' } })).ok()).toBeTruthy()
+
+  // The user is mid-edit on SC002 (debounced save still pending) when the agent renames SC001.
+  // After loading, the inspector shows SC002 (the sample's default selection).
+  await expect(page.locator('.inspector').getByLabel('節點 ID')).toHaveValue('SC002')
+  const summary = page.locator('.inspector').getByLabel('劇情摘要')
+  await summary.fill('使用者正在打字的摘要')
+  const preview = await callTool(page.request, 'preview_changes', { changes: [
+    { op: 'update_node', node: 'SC001', title: '車站（AI 修改）' },
+    { op: 'add_node', key: 'note', type: 'note', title: 'AI 備註：月台需要音效', after: 'SC001' },
+  ] })
+  await callTool(page.request, 'apply_changes', { preview_id: preview.preview_id })
+
+  const toast = page.getByRole('status').filter({ hasText: 'AI 代理修改了路線圖' })
+  await expect(toast).toBeVisible({ timeout: 10_000 })
+  await expect(page.locator('.react-flow__node').filter({ hasText: '車站（AI 修改）' })).toBeVisible()
+  await screenshot(page, 'mcp-03-agent-edit')
+  const graph = await (await page.request.get('/api/projects/project-yumachi/graph')).json() as { nodes: { readable_id: string; title: string; summary: string }[] }
+  expect(graph.nodes.find((node) => node.readable_id === 'SC001')?.title).toBe('車站（AI 修改）')
+  expect(graph.nodes.find((node) => node.readable_id === 'SC002')?.summary).toBe('使用者正在打字的摘要')
+
+  page.once('dialog', (dialog) => void dialog.accept())
+  await toast.getByRole('button', { name: '復原' }).click()
+  await expect(toast).toBeHidden()
+  await expect(page.locator('.react-flow__node').filter({ hasText: '車站（AI 修改）' })).toHaveCount(0)
+  await page.request.put('/api/mcp/settings', { data: { mode: 'off' } })
+  expect(errors).toEqual([])
+})

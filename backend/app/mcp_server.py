@@ -56,12 +56,14 @@ GUIDE = """# 敘事工坊（ArcNote）路線圖寫法
 2. 把大綱整理成 plan（見 preview_import 的說明），每章一個 chapter；節點 key 在整份 plan 內唯一，可跨章連線。
 3. preview_import：檢查預覽與問題（缺少的角色、死路、未定義變數）並修正後重新預覽。
 4. 向使用者摘要預覽內容並取得同意，再 commit_import。
-5. commit 後用 validate_flow 檢查，必要時回報需要人工決定的地方。不要擅自改寫或刪減大綱中已定案的內容；資訊不足時用 note 節點標示待確認。
+5. 要修改既有的路線圖（插入選項、改內容、改接線、調整旗標、刪除節點）時，用 preview_changes 送出一批變更，確認後 apply_changes。
+6. 寫入後用 validate_flow 檢查，必要時回報需要人工決定的地方。不要擅自改寫或刪減大綱中已定案的內容；資訊不足時用 note 節點標示待確認。
 """
 
 SERVER_INSTRUCTIONS = (
     "敘事工坊（ArcNote）遊戲劇情路線圖。先呼叫 get_project_overview；要從大綱建立路線圖時，把整份大綱整理成一份 plan，"
-    "用 preview_import 預覽、修正問題、取得使用者同意後再 commit_import。寫入只會新增章節並自動備份。完整寫法見資源 arcnote://guide。"
+    "用 preview_import 預覽、修正問題、取得使用者同意後再 commit_import。要修改既有節點與連線時，用 get_node／get_route 了解現況，"
+    "再以 preview_changes 預覽一批變更、經同意後 apply_changes。每次寫入前都會自動備份，使用者可一鍵復原。完整寫法見資源 arcnote://guide。"
 )
 
 
@@ -388,8 +390,8 @@ class McpServer:
               }, "required": ["preview_id"], "additionalProperties": False}, False)
         def commit_import(arguments: dict[str, Any]) -> dict[str, Any]:
             preview = self.previews.get(str(arguments.get("preview_id") or ""))
-            if not preview:
-                raise ToolError("找不到這個 preview_id（可能已過期或程式重新啟動），請重新呼叫 preview_import。")
+            if not preview or preview["payload"].get("kind") == "changes":
+                raise ToolError("找不到這個 preview_id（可能已過期、程式重新啟動，或它是 preview_changes 的結果——那種請用 apply_changes），請重新呼叫 preview_import。")
             if preview["project_id"] != self._project_id():
                 raise ToolError("敘事工坊已切換到其他專案，請重新呼叫 preview_import。")
             payload = dict(preview["payload"])
@@ -411,6 +413,81 @@ class McpServer:
                 "issues_in_new_nodes": issues,
                 "note": "敘事工坊已顯示新節點，使用者可以在畫面上一鍵復原，或在備份中心還原「匯入前保護」備份。",
             }
+
+        change_item = {
+            "type": "object", "required": ["op"],
+            "properties": {
+                "op": {"type": "string", "enum": ["add_node", "update_node", "delete_node", "add_edge", "update_edge", "delete_edge", "set_effects", "add_variable"]},
+                "node": {"type": "string", "description": "update_node／delete_node／set_effects 的目標：readable_id、id 或本批 add_node 的 key"},
+                "key": {"type": "string", "description": "add_node：本批變更內唯一的代號"},
+                "after": {"type": "string", "description": "add_node：放在這個節點旁邊"},
+                "chapter": {"type": "string", "description": "add_node／update_node：章節名稱或 id"},
+                "title": {"type": "string"}, "type": {"type": "string", "description": "節點類型或連線類型"},
+                "summary": {"type": "string"}, "purpose": {"type": "string"}, "status": {"type": "string", "enum": ["draft", "in_progress", "review", "final"]},
+                "characters": {"type": "array", "items": {"type": "string"}}, "location": {"type": "string"}, "time": {"type": "string"},
+                "condition": {"type": "string"}, "notes": {"type": "string"},
+                "from": {"type": "string"}, "to": {"type": "string"}, "new_to": {"type": "string", "description": "update_edge：改接到哪個節點"},
+                "label": {"type": "string"}, "match_label": {"type": "string", "description": "兩節點間有多條連線時，用原標籤指定"},
+                "effects": {"type": "array", "items": {"type": "object", "required": ["variable"], "properties": {
+                    "variable": {"type": "string"}, "operation": {"type": "string", "enum": ["set", "toggle", "add", "subtract"]},
+                    "value": {"type": ["string", "number", "boolean"]}, "timing": {"type": "string", "enum": ["enter", "exit"]}}}},
+                "name": {"type": "string", "description": "add_variable：變數名稱"}, "initial": {"type": ["string", "number", "boolean"]},
+                "description": {"type": "string"},
+            },
+        }
+
+        @tool("preview_changes", "預覽修改",
+              "預覽對既有路線圖的一批修改，不會寫入。changes 依序套用，後面的項目可以引用前面 add_node 的 key。可用 op：\n"
+              "- add_node {key, title, type?, summary?, characters?, location?, time?, condition?, notes?, chapter?, after?}\n"
+              "- update_node {node, 要改的欄位: title/type/summary/purpose/status/characters/location/time/condition/notes/chapter}\n"
+              "- delete_node {node}（連同相連的連線、正文與腳本；有附件的節點不能刪）\n"
+              "- add_edge {from, to, label?, type?, condition?}\n"
+              "- update_edge {from, to, match_label?, new_to?, label?, type?, condition?}\n"
+              "- delete_edge {from, to, match_label?}\n"
+              "- set_effects {node, effects: [{variable, operation, value, timing}]}（取代該節點全部旗標效果；空陣列為清除）\n"
+              "- add_variable {name, type, initial?, description?}\n"
+              "例：把 SC010 後面改成兩個選項 → add_node {key:'ask', type:'choice', title:'要不要追上去？', after:'SC010'}、"
+              "delete_edge {from:'SC010', to:'SC011'}、add_edge {from:'SC010', to:'ask'}、add_edge {from:'ask', to:'SC011', label:'追'}、"
+              "add_node {key:'stay', title:'留在原地'}、add_edge {from:'ask', to:'stay', label:'不追'}。\n"
+              "回傳 preview_id、變更清單、注意事項，以及這批修改會新增或解決的流程問題。向使用者說明後再 apply_changes。",
+              {"properties": {"changes": {"type": "array", "items": change_item, "minItems": 1}}, "required": ["changes"], "additionalProperties": False}, True)
+        def preview_changes(arguments: dict[str, Any]) -> dict[str, Any]:
+            backend = self.backend
+            result = backend.preview_agent_changes(self._project_id(), arguments.get("changes"))
+            preview_id = self._remember_preview({"kind": "changes", "operations": result["operations"], "fingerprint": result["fingerprint"]})
+            return {
+                "preview_id": preview_id, "changes": result["changes"], "warnings": result["warnings"],
+                "new_issues": result["new_issues"], "resolved_issues": result["resolved_issues"],
+                "next_step": "向使用者說明以上修改並取得同意後，呼叫 apply_changes(preview_id)。若有新的流程問題，可修正 changes 後重新預覽。",
+            }
+
+        @tool("apply_changes", "套用修改",
+              "把 preview_changes 的結果寫入專案。寫入前自動建立「AI 修改前保護」備份，修改過的節點都會留下「由 AI 代理修改」的版本紀錄；"
+              "敘事工坊畫面會立即更新並提供一鍵復原。若專案在預覽後被人修改，會要求重新預覽。",
+              {"properties": {"preview_id": {"type": "string"}}, "required": ["preview_id"], "additionalProperties": False}, False)
+        def apply_changes(arguments: dict[str, Any]) -> dict[str, Any]:
+            preview_id = str(arguments.get("preview_id") or "")
+            preview = self.previews.get(preview_id)
+            if not preview or preview["payload"].get("kind") != "changes":
+                raise ToolError("找不到這個 preview_id（可能已過期、已套用或不是 preview_changes 的結果），請重新呼叫 preview_changes。")
+            if preview["project_id"] != self._project_id():
+                raise ToolError("敘事工坊已切換到其他專案，請重新呼叫 preview_changes。")
+            backend = self.backend
+            result = backend.apply_agent_changes(self._project_id(), preview["payload"]["operations"], preview["payload"]["fingerprint"])
+            self.previews.pop(preview_id, None)
+            graph = self._graph()
+            readable = {node["id"]: node["readable_id"] for node in graph["nodes"]}
+            created = [readable[node_id] for node_id in result["created_node_ids"] if node_id in readable]
+            updated = [readable[node_id] for node_id in result["updated_node_ids"] if node_id in readable]
+            parts = [f"新增 {len(created)} 個節點" if created else "", f"修改 {len(updated)} 個節點" if updated else "",
+                     f"刪除 {len(result['deleted_nodes'])} 個節點" if result["deleted_nodes"] else "", f"調整 {result['edge_changes']} 條連線" if result["edge_changes"] else ""]
+            summary = "AI 代理修改了路線圖：" + ("、".join(part for part in parts if part) or "更新旗標設定")
+            backend.record_agent_event("edit", summary, {"node_ids": result["created_node_ids"] + result["updated_node_ids"], "backup_id": result["backup_id"]})
+            touched = set(created) | set(updated)
+            issues = [issue for issue in self._readable_issues(graph, backend.project_issues(graph)) if issue.get("node") in touched]
+            return {"summary": summary, "created": created, "updated": updated, "deleted": result["deleted_nodes"],
+                    "backup_id": result["backup_id"], "issues_in_changed_nodes": issues,
+                    "note": "使用者可以在敘事工坊畫面上一鍵復原，或在備份中心還原「AI 修改前保護」備份。"}
 
     # ------------------------------------------------------------------ summaries
     @staticmethod

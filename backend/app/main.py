@@ -56,6 +56,7 @@ from .resource_links import parse_character_names
 from .seed import PROJECT_ID as SEED_PROJECT_ID, seed_database
 from .story_import import MermaidParseError, parse_story_document
 from .story_layout import layered_layout
+from .agent_edits import ChangeError, plan_changes
 from .mcp_server import McpServer
 
 
@@ -1406,30 +1407,35 @@ def patch_node(node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
 @app.delete("/api/nodes/{node_id}")
 def delete_node(node_id: str) -> dict[str, bool]:
     with SessionLocal.begin() as session:
-        node = session.get(StoryNode, node_id)
-        if not node:
-            raise HTTPException(404, "Node not found")
-        for model in (StoryEdge,):
-            for edge in session.scalars(select(model).where((model.source_node_id == node_id) | (model.target_node_id == node_id))):
-                session.delete(edge)
-        for block in session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node_id)):
-            session.delete(block)
-        for effect in session.scalars(select(VariableEffect).where(VariableEffect.node_id == node_id)):
-            session.delete(effect)
-        for link in session.scalars(select(NodeCharacter).where(NodeCharacter.node_id == node_id)):
-            session.delete(link)
-        document = session.get(NodeDocument, node_id)
-        if document:
-            session.delete(document)
-        for usage in session.scalars(select(AssetUsage).where(AssetUsage.entity_type == "story_node", AssetUsage.entity_id == node_id)):
-            session.delete(usage)
-        for attachment in session.scalars(select(Attachment).where(Attachment.node_id == node_id)):
-            path = PROJECT_DIR / attachment.relative_path
-            if path.is_file():
-                path.unlink()
-            session.delete(attachment)
-        session.delete(node)
+        remove_node_rows(session, node_id)
     return {"ok": True}
+
+
+def remove_node_rows(session: Session, node_id: str) -> None:
+    """Delete a node with its edges, content, flags, links, asset usages and attachments."""
+    node = session.get(StoryNode, node_id)
+    if not node:
+        raise HTTPException(404, "Node not found")
+    for model in (StoryEdge,):
+        for edge in session.scalars(select(model).where((model.source_node_id == node_id) | (model.target_node_id == node_id))):
+            session.delete(edge)
+    for block in session.scalars(select(ScriptBlock).where(ScriptBlock.node_id == node_id)):
+        session.delete(block)
+    for effect in session.scalars(select(VariableEffect).where(VariableEffect.node_id == node_id)):
+        session.delete(effect)
+    for link in session.scalars(select(NodeCharacter).where(NodeCharacter.node_id == node_id)):
+        session.delete(link)
+    document = session.get(NodeDocument, node_id)
+    if document:
+        session.delete(document)
+    for usage in session.scalars(select(AssetUsage).where(AssetUsage.entity_type == "story_node", AssetUsage.entity_id == node_id)):
+        session.delete(usage)
+    for attachment in session.scalars(select(Attachment).where(Attachment.node_id == node_id)):
+        path = PROJECT_DIR / attachment.relative_path
+        if path.is_file():
+            path.unlink()
+        session.delete(attachment)
+    session.delete(node)
 
 
 @app.post("/api/projects/{project_id}/edges")
@@ -3521,7 +3527,7 @@ def build_project_backup(project_id: str, reason: str, *, force: bool) -> dict[s
         "project_id": project_id,
         "project_name": project_name,
         "created_at": now.isoformat(),
-        "reason": reason if reason in {"automatic", "manual", "pre_restore", "pre_import"} else "manual",
+        "reason": reason if reason in {"automatic", "manual", "pre_restore", "pre_import", "pre_agent"} else "manual",
         "filename": filename,
         "source_signature": signature,
         "size": archive_path.stat().st_size,
@@ -4139,4 +4145,169 @@ def mcp_stream_not_offered() -> Response:
 @app.delete("/mcp")
 def mcp_session_end() -> Response:
     return Response(status_code=405, headers={"Allow": "POST"})
+
+
+# ---------------------------------------------------------------------------
+# Agent edits to existing route maps
+# ---------------------------------------------------------------------------
+
+def node_content_stats(session: Session, project_id: str) -> dict[str, dict[str, int]]:
+    node_ids = select(StoryNode.id).join(Chapter, Chapter.id == StoryNode.chapter_id).where(Chapter.project_id == project_id)
+    stats: dict[str, dict[str, int]] = {}
+    for node_id, text in session.execute(select(NodeDocument.node_id, NodeDocument.plain_text).where(NodeDocument.node_id.in_(node_ids))):
+        stats.setdefault(node_id, {})["document_chars"] = len(re.sub(r"\s", "", text or ""))
+    for node_id, count in session.execute(select(ScriptBlock.node_id, func.count()).where(ScriptBlock.node_id.in_(node_ids)).group_by(ScriptBlock.node_id)):
+        stats.setdefault(node_id, {})["scripts"] = int(count)
+    for node_id, count in session.execute(select(Attachment.node_id, func.count()).where(Attachment.node_id.in_(node_ids)).group_by(Attachment.node_id)):
+        stats.setdefault(node_id, {})["attachments"] = int(count)
+    return stats
+
+
+def route_fingerprint(graph: dict[str, Any]) -> str:
+    """Hash of everything an agent edit depends on, to refuse applying a preview to a changed project."""
+    relevant = {key: graph.get(key) for key in ("chapters", "nodes", "edges", "variables", "variable_effects")}
+    return hashlib.sha256(json.dumps(relevant, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+
+
+def preview_agent_changes(project_id: str, changes: Any) -> dict[str, Any]:
+    with SessionLocal() as session:
+        graph = graph_data(session, project_id)
+        content = node_content_stats(session, project_id)
+    try:
+        plan = plan_changes(graph, changes, content)
+    except ChangeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    before = {issue["message"] for issue in project_issues(graph)}
+    after = project_issues(plan.graph)
+    readable = {node["id"]: node["readable_id"] for node in plan.graph["nodes"]}
+    def show(issue: dict[str, str]) -> dict[str, str]:
+        message = issue["message"]
+        for node_id, label in readable.items():
+            if node_id.startswith("new:"):
+                message = message.replace(label, f"新節點 {label[4:]}")
+        return {"code": issue["code"], "severity": issue["severity"], "message": message}
+    return {
+        "operations": plan.operations, "fingerprint": route_fingerprint(graph),
+        "changes": plan.descriptions, "warnings": plan.warnings,
+        "new_issues": [show(issue) for issue in after if issue["message"] not in before][:60],
+        "resolved_issues": sorted(before - {issue["message"] for issue in after})[:60],
+    }
+
+
+def apply_agent_changes(project_id: str, operations: list[dict[str, Any]], fingerprint: str) -> dict[str, Any]:
+    """Replay validated agent operations in one transaction after a pre-agent backup."""
+    with SessionLocal() as session:
+        if route_fingerprint(graph_data(session, project_id)) != fingerprint:
+            raise HTTPException(409, "專案在預覽之後已被修改，請重新呼叫 preview_changes。")
+    backup = create_project_backup(project_id, "pre_agent", force=True)
+    created: list[str] = []
+    updated: set[str] = set()
+    deleted: list[str] = []
+    edge_changes = 0
+    with SessionLocal.begin() as session:
+        ids: dict[str, str] = {}
+        counters = next_readable_ids(list(session.scalars(
+            select(StoryNode.readable_id).join(Chapter, Chapter.id == StoryNode.chapter_id).where(Chapter.project_id == project_id)
+        )))
+
+        def real(identifier: str) -> str:
+            return ids.get(identifier, identifier)
+
+        def existing_node(identifier: str) -> StoryNode:
+            node = session.get(StoryNode, real(identifier))
+            if not node:
+                raise HTTPException(409, "預覽中的節點已不存在，請重新呼叫 preview_changes。")
+            return node
+
+        for operation in operations:
+            kind = operation["op"]
+            if kind == "add_variable":
+                item = operation["variable"]
+                variable = Variable(id=f"var-{uuid.uuid4()}", project_id=project_id, name=item["name"], data_type=item["data_type"],
+                                    initial_value=item["initial_value"], description=item["description"])
+                session.add(variable)
+                ids[item["id"]] = variable.id
+            elif kind == "add_node":
+                values = operation["node"]
+                prefix = NODE_TYPE_PREFIXES[values["node_type"]]
+                counters[prefix] = counters.get(prefix, 0) + 1
+                node = StoryNode(
+                    id=f"node-{uuid.uuid4()}", chapter_id=values["chapter_id"], readable_id=f"{prefix}{counters[prefix]:03d}",
+                    node_type=values["node_type"], title=values["title"], summary=values["summary"], purpose=values["purpose"],
+                    status=values["status"], position_x=values["position_x"], position_y=values["position_y"], location_id=None,
+                    location="", time=values["time"], characters="", developer_notes=values["developer_notes"], cover_url="",
+                    condition_expression=values["condition_expression"],
+                )
+                session.add(node)
+                session.flush()
+                apply_node_resource_links(session, node, {"characters": "、".join(values["character_names"]), "location": values["location"]})
+                ids[operation["id"]] = node.id
+                created.append(node.id)
+            elif kind == "update_node":
+                node = existing_node(operation["id"])
+                if node.id not in updated and node.id not in created:
+                    record_node_revision(session, node.id, "AI 代理修改前")
+                links: dict[str, Any] = {}
+                for column, value in operation["updates"].items():
+                    if column == "character_names":
+                        links["characters"] = "、".join(value)
+                    elif column == "location":
+                        links["location"] = value
+                    else:
+                        setattr(node, column, value)
+                if links:
+                    session.flush()
+                    apply_node_resource_links(session, node, links)
+                updated.add(node.id)
+            elif kind == "delete_node":
+                node = existing_node(operation["id"])
+                deleted.append(f"{node.readable_id} {node.title}")
+                updated.discard(node.id)
+                if node.id in created:
+                    created.remove(node.id)
+                session.flush()
+                remove_node_rows(session, node.id)
+                session.flush()
+            elif kind == "add_edge":
+                edge = StoryEdge(id=f"edge-{uuid.uuid4()}", source_node_id=real(operation["source"]), target_node_id=real(operation["target"]),
+                                 label=operation["label"], edge_type=operation["edge_type"], condition_expression=operation["condition_expression"])
+                session.add(edge)
+                ids[operation["id"]] = edge.id
+                edge_changes += 1
+            elif kind == "update_edge":
+                edge = session.get(StoryEdge, real(operation["id"]))
+                if not edge:
+                    raise HTTPException(409, "預覽中的連線已不存在，請重新呼叫 preview_changes。")
+                for column, value in operation["updates"].items():
+                    setattr(edge, column, real(value) if column == "target_node_id" else value)
+                edge_changes += 1
+            elif kind == "delete_edge":
+                edge = session.get(StoryEdge, real(operation["id"]))
+                if edge:
+                    session.delete(edge)
+                edge_changes += 1
+            elif kind == "set_effects":
+                node = existing_node(operation["id"])
+                if node.id not in updated and node.id not in created:
+                    record_node_revision(session, node.id, "AI 代理修改前")
+                for effect in session.scalars(select(VariableEffect).where(VariableEffect.node_id == node.id)):
+                    session.delete(effect)
+                session.flush()
+                for effect in operation["effects"]:
+                    session.add(VariableEffect(id=f"effect-{uuid.uuid4()}", node_id=node.id, variable_id=real(effect["variable_id"]),
+                                               sort_order=effect["sort_order"], operation=effect["operation"], value=effect["value"], timing=effect["timing"]))
+                updated.add(node.id)
+            session.flush()
+        for node_id in created:
+            record_node_revision(session, node_id, "由 AI 代理建立")
+        for node_id in updated - set(created):
+            if session.get(StoryNode, node_id):
+                record_node_revision(session, node_id, "由 AI 代理修改", force=True)
+        project = session.get(Project, project_id)
+        if project:
+            project.updated_at = now_iso()
+    return {
+        "created_node_ids": created, "updated_node_ids": sorted(updated - set(created)), "deleted_nodes": deleted,
+        "edge_changes": edge_changes, "backup_id": backup.get("id"),
+    }
 

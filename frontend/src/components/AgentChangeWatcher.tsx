@@ -10,7 +10,7 @@ const POLL_MS = 2500
 export function AgentChangeWatcher() {
   const projectId = useStoryStore((state) => state.graph?.project.id)
   const load = useStoryStore((state) => state.load)
-  const forceSave = useStoryStore((state) => state.forceSave)
+  const flushPendingEdits = useStoryStore((state) => state.flushPendingEdits)
   const selectNode = useStoryStore((state) => state.selectNode)
   const requestCanvasFocus = useStoryStore((state) => state.requestCanvasFocus)
   const [notice, setNotice] = useState<AgentEvent | null>(null)
@@ -31,7 +31,7 @@ export function AgentChangeWatcher() {
         if (stopped) return
         if (since.current !== null && result.events.length) {
           const latest = result.events[result.events.length - 1]
-          await forceSave()
+          await flushPendingEdits()
           await load()
           const nodeIds = result.events.flatMap((event) => event.node_ids)
           if (nodeIds.length) {
@@ -51,17 +51,17 @@ export function AgentChangeWatcher() {
     void poll()
     const timer = window.setInterval(() => void poll(), POLL_MS)
     return () => { stopped = true; window.clearInterval(timer) }
-  }, [forceSave, load, projectId, requestCanvasFocus, selectNode])
+  }, [flushPendingEdits, load, projectId, requestCanvasFocus, selectNode])
 
   if (!notice) return null
 
   const undo = async () => {
     if (!projectId || !notice.backup_id || undoing) return
-    if (!window.confirm('要復原 AI 代理這次的變更嗎？\n\n專案會還原到匯入前的備份；目前內容也會先保留一份「復原前保護」備份。')) return
+    if (!window.confirm('要復原 AI 代理這次的變更嗎？\n\n專案會還原到 AI 代理寫入前的備份；目前內容也會先保留一份「復原前保護」備份。')) return
     setUndoing(true)
     try {
       busy.current = true
-      await forceSave()
+      await flushPendingEdits()
       await restoreProjectBackup(projectId, notice.backup_id)
       await load()
       setNotice(null)

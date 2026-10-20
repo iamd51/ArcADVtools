@@ -68,6 +68,8 @@ Claude Desktop、WorkBuddy 等使用 `mcpServers` JSON 的工具（路徑請換�
 | `validate_flow` | 查詢 | 流程檢查 |
 | `preview_import` | 查詢 | 預覽匯入（結構化 plan，或章節大綱／Mermaid 文字），回傳 `preview_id` 與問題清單 |
 | `commit_import` | 修改 | 寫入預覽結果 |
+| `preview_changes` | 查詢 | 預覽對既有路線圖的一批修改（新增／修改／刪除節點與連線、旗標、變數），回傳變更清單與會新增或解決的流程問題 |
+| `apply_changes` | 修改 | 套用 `preview_changes` 的結果 |
 
 另外提供資源 `arcnote://guide`（寫法說明）與提示範本 `build_route_from_outline`（從大綱建立路線圖）。
 
@@ -106,9 +108,42 @@ Claude Desktop、WorkBuddy 等使用 `mcpServers` JSON 的工具（路徑請換�
 - `effects`：`operation` 為 set／toggle／add／subtract，`timing` 為 enter 或 exit（預設）。使用的變數必須已存在或在 `variables` 宣告。
 - 沒有提供座標，敘事工坊會自動分層排版並放在既有路線圖下方；之後也可以在畫布按「自動排版」。
 
+### 修改既有路線圖（changes）
+
+`preview_changes` 接受依序套用的 `changes` 陣列，後面的項目可以引用前面 `add_node` 的 `key`：
+
+| op | 欄位 |
+| --- | --- |
+| `add_node` | `key`、`title`、`type`、`summary`、`characters`、`location`、`time`、`condition`、`notes`、`chapter`、`after`（放在哪個節點旁） |
+| `update_node` | `node`，加上要改的欄位：`title`、`type`、`summary`、`purpose`、`status`、`characters`、`location`、`time`、`condition`、`notes`、`chapter` |
+| `delete_node` | `node`（連同相連的連線、正文與腳本；有附件的節點必須由使用者手動刪除） |
+| `add_edge` | `from`、`to`、`label`、`type`、`condition` |
+| `update_edge` | `from`、`to`、`match_label`（多條時用原標籤指定），以及 `new_to`、`label`、`type`、`condition` |
+| `delete_edge` | `from`、`to`、`match_label` |
+| `set_effects` | `node`、`effects`（取代該節點全部旗標效果，空陣列為清除） |
+| `add_variable` | `name`、`type`、`initial`、`description` |
+
+例：把 SC010 後面改成兩個選項
+
+```json
+{ "changes": [
+  { "op": "add_node", "key": "ask", "type": "choice", "title": "要不要追上去？", "after": "SC010" },
+  { "op": "delete_edge", "from": "SC010", "to": "SC011" },
+  { "op": "add_edge", "from": "SC010", "to": "ask" },
+  { "op": "add_edge", "from": "ask", "to": "SC011", "label": "追" },
+  { "op": "add_node", "key": "stay", "title": "留在原地" },
+  { "op": "add_edge", "from": "ask", "to": "stay", "label": "不追" }
+] }
+```
+
+新節點會自動放在 `after` 或第一條連進來的節點右側，並避開既有節點。
+
 ## 安全與復原
 
-- 寫入只會新增章節，不會修改或刪除既有內容。
-- 每次寫入前自動建立「匯入前保護」備份，整批寫入在同一個資料庫交易中完成。
+- `commit_import` 只會新增章節；修改既有內容只能透過 `preview_changes`／`apply_changes`。
+- 每次寫入前自動建立備份（匯入為「匯入前保護」、修改為「AI 修改前保護」），整批寫入在同一個資料庫交易中完成。
+- 被修改的節點會先保存一份「AI 代理修改前」版本，修改後再記錄「由 AI 代理修改」，可在版本紀錄中比對或還原。
+- 預覽後若專案被人修改過，`apply_changes` 會拒絕並要求重新預覽，不會覆蓋使用者剛做的變更。
+- 代理寫入時，畫面只會先送出你尚未儲存的那一筆編輯，不會用舊畫面覆蓋代理的修改。
 - 寫入後，開著的敘事工坊會立即重新載入、移到新節點，並顯示「AI 代理新增了……」通知，按「復原」即可還原到匯入前。
 - 資料庫處於安全復原模式時，所有工具都會停用。
