@@ -70,6 +70,8 @@ Claude Desktop、WorkBuddy 等使用 `mcpServers` JSON 的工具（路徑請換�
 | `commit_import` | 修改 | 寫入預覽結果 |
 | `preview_changes` | 查詢 | 預覽對既有路線圖的一批修改（新增／修改／刪除節點與連線、旗標、變數），回傳變更清單與會新增或解決的流程問題 |
 | `apply_changes` | 修改 | 套用 `preview_changes` 的結果 |
+| `simulate_route` | 查詢 | 用試玩引擎走一條指定路線，回傳每一步、旗標變化與停下的原因 |
+| `explore_routes` | 查詢 | 自動走遍所有分支與旗標組合，回報到得了／到不了的結局、死路、從未走到的節點、永遠選不到的選項、無法判斷的條件，以及到指定節點的最短路線 |
 
 另外提供資源 `arcnote://guide`（寫法說明）與提示範本 `build_route_from_outline`（從大綱建立路線圖）。
 
@@ -137,6 +139,15 @@ Claude Desktop、WorkBuddy 等使用 `mcpServers` JSON 的工具（路徑請換�
 ```
 
 新節點會自動放在 `after` 或第一條連進來的節點右側，並避開既有節點。
+
+### 驗證路線
+
+`simulate_route` 與 `explore_routes` 使用與畫面試玩模式完全相同的引擎（`backend/app/playthrough_engine.mjs`），由敘事工坊內附的 Node.js（Playwright 隨附）執行，不需要另外安裝。
+
+- `simulate_route {choices: ["CH001", "否"]}`：從起點出發，只有一個出口的節點自動往下走，遇到岔路依序套用 choices（選項標籤、目標節點編號或第幾個選項）。條件不成立時停下並說明原因與當下旗標值。
+- `explore_routes {goal?: "ED02"}`：廣度優先走遍所有「節點 × 旗標狀態」（預設上限 5000 種），適合在匯入或修改後讓代理自己檢查。例如範例專案會回報「SC002 → IF002 永遠選不到」，因為 `investigated_inn` 要到離開 SC011 才設定。
+
+建議的代理流程：匯入或修改 → `validate_flow` → `explore_routes` → 用 `preview_changes` 提出修正 → 再驗證一次。
 
 ## 安全與復原
 

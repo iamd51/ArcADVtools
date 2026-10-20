@@ -37,4 +37,5 @@ def test_inlined_engine_is_valid_javascript(tmp_path):
 def test_windows_package_ships_the_playthrough_engine():
     spec = (ROOT / "packaging" / "ArcADVtools.spec").read_text(encoding="utf-8")
     assert '"playthrough_engine.mjs"), "backend/app"' in spec
+    assert '"playthrough_runner.mjs"), "backend/app"' in spec
     assert PLAYTHROUGH_ENGINE_PATH.is_file()
