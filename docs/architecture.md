@@ -48,6 +48,14 @@
 - 自動排版在前端執行：`frontend/src/autoLayout.ts` 以 elkjs 的 layered 演算法排列節點，依章節分組後依序堆疊；節點尺寸優先使用 React Flow 實際量測值。elkjs 打包在獨立的 `layout` chunk，只有第一次排版或匯入時才下載。
 - `PUT /api/projects/{id}/node-positions` 在單一 transaction 中批次更新座標，確認所有節點都屬於該專案；座標變更不產生節點版本，與拖曳節點一致。
 
+## AI 代理連線（MCP）
+
+- `backend/app/mcp_server.py` 以不依賴第三方套件的方式實作 MCP 的 JSON-RPC（initialize、tools、prompts、resources），由 `main.py` 以 Streamable HTTP 掛在 `/mcp`：每個請求直接回 JSON，不開 SSE 串流，也不保存 session。
+- `/mcp` 只接受 Host 為 127.0.0.1／localhost、且沒有 Origin 或 Origin 為本機的請求，防止 DNS rebinding 與網頁跨站呼叫。權限（off／read／write）存在資料目錄的 `.storyplanner-mcp-settings.json`。
+- 寫入工具不提供逐一建立節點：代理送出整份 plan，`preview_import` 驗證並快取（一小時、最多 20 份），`commit_import` 交給與畫面匯入相同的 `commit_story_import`（自動備份、單一 transaction、只新增章節）。匯入計畫支援連線條件、變數宣告、節點旗標效果與跨章連線；沒有座標時由 `story_layout.py` 做簡易分層排版。
+- 寫入後記錄 agent event；前端 `AgentChangeWatcher` 每 2.5 秒輪詢，偵測到新事件就先儲存未送出的編輯、重新載入並聚焦新節點，通知中的「復原」會還原該次的 `pre_import` 備份。
+- `backend/mcp_stdio.py` 是只用標準函式庫的 stdio 轉接器，封裝為主控台程式 `ArcADVtools-mcp.exe`，把每行 JSON-RPC 轉送到執行中的 `/mcp`；敘事工坊未開啟時仍完成 initialize，工具呼叫則回報需要先開啟程式。
+
 ## 試玩模式
 
 - `backend/app/playthrough_engine.mjs` 是不依賴任何套件的試玩引擎：建立流程模型（排除 `reference` 連線與設計備註）、決定起點、列出選項、計算條件、套用旗標效果與上一步。所有 session 都是不可變物件，上一步只是回到前一個物件。

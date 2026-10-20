@@ -51,10 +51,41 @@ exe = EXE(
     console=False,
     icon=str(root / "packaging" / "app.ico"),
 )
+# Console bridge for MCP clients that launch a local command (stdio). Standard library only.
+mcp_analysis = Analysis(
+    [str(root / "backend" / "mcp_stdio.py")],
+    pathex=[str(root)],
+    binaries=[],
+    datas=[],
+    hiddenimports=[],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["pytest", "tkinter"],
+    noarchive=False,
+    optimize=0,
+)
+mcp_pyz = PYZ(mcp_analysis.pure)
+mcp_exe = EXE(
+    mcp_pyz,
+    mcp_analysis.scripts,
+    [],
+    exclude_binaries=True,
+    name="ArcADVtools-mcp",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    console=True,
+    icon=str(root / "packaging" / "app.ico"),
+)
 coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
+    mcp_exe,
+    mcp_analysis.binaries,
+    mcp_analysis.datas,
     strip=False,
     upx=True,
     upx_exclude=[],
