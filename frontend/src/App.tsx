@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { createProjectBackup, fetchBackupSettings, fetchRecoveryStatus, heartbeatRecoverySession } from './api'
+import { AgentChangeWatcher } from './components/AgentChangeWatcher'
 import { BottomEditor } from './components/BottomEditor'
 import { Inspector } from './components/Inspector'
 import { LeftSidebar } from './components/LeftSidebar'
@@ -149,6 +150,7 @@ export default function App() {
         </>}
       </div>
       <ValidationDrawer />
+      <AgentChangeWatcher />
       {graph && <Suspense fallback={null}><RecoveryDialog projectId={graph.project.id} projectName={graph.project.name} onPendingChange={setRecoveryPending} /></Suspense>}
     </div>
   )

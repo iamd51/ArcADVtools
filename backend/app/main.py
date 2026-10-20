@@ -23,7 +23,8 @@ from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -54,6 +55,8 @@ from .projects import create_project, delete_custom_template, list_project_templ
 from .resource_links import parse_character_names
 from .seed import PROJECT_ID as SEED_PROJECT_ID, seed_database
 from .story_import import MermaidParseError, parse_story_document
+from .story_layout import layered_layout
+from .mcp_server import McpServer
 
 
 BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])).resolve()
@@ -67,6 +70,7 @@ FIGMA_LATEST_FILE = FIGMA_PUBLISH_ROOT / "latest.json"
 ACTIVE_STATE_FILE = ROOT / ".storyplanner-active.json"
 PROJECT_REGISTRY_FILE = ROOT / ".storyplanner-projects.json"
 BACKUP_SETTINGS_FILE = ROOT / ".storyplanner-backup-settings.json"
+MCP_SETTINGS_FILE = ROOT / ".storyplanner-mcp-settings.json"
 DESKTOP_SESSION_FILE = ROOT / ".storyplanner-session.json"
 GOOGLE_OAUTH_CLIENT_FILE = ROOT / ".storyplanner-google-oauth-client.json"
 GOOGLE_OAUTH_TOKEN_FILE = ROOT / ".storyplanner-google-oauth-token.json"
@@ -1525,13 +1529,33 @@ def preview_mermaid_import(project_id: str, payload: dict[str, Any]) -> dict[str
     return preview_story_import(project_id, {**payload, "format": "mermaid"})
 
 
-def validated_import_diagrams(payload: dict[str, Any]) -> list[dict[str, Any]]:
+EFFECT_OPERATIONS = {"set", "toggle", "add", "subtract"}
+VARIABLE_TYPES = {"boolean", "integer", "string"}
+IMPORT_SOURCE_LABELS = {"outline": "大綱", "mermaid": "Mermaid 流程圖", "agent": "AI 代理"}
+
+
+def clean_import_edge(edge: Any) -> dict[str, str]:
+    if not isinstance(edge, dict):
+        raise HTTPException(400, "Invalid edge")
+    edge_type = str(edge.get("edge_type") or "normal")
+    if edge_type not in EDGE_TYPE_LABELS:
+        raise HTTPException(400, f"Invalid edge type: {edge_type}")
+    return {
+        "source": str(edge.get("source") or ""), "target": str(edge.get("target") or ""), "edge_type": edge_type,
+        "label": str(edge.get("label") or "")[:200],
+        "condition_expression": str(edge.get("condition_expression") or "").strip()[:500],
+    }
+
+
+def validated_import_plan(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate an import plan. Returns included chapters, cross-chapter links and declared variables."""
     diagrams = payload.get("diagrams")
     if not isinstance(diagrams, list):
         raise HTTPException(400, "diagrams must be a list")
     result: list[dict[str, Any]] = []
+    keys_by_index: dict[int, set[str]] = {}
     total_nodes = 0
-    for diagram in diagrams:
+    for index, diagram in enumerate(diagrams):
         if not isinstance(diagram, dict) or not diagram.get("include", True):
             continue
         title = str(diagram.get("title") or "").strip()[:120]
@@ -1543,7 +1567,8 @@ def validated_import_diagrams(payload: dict[str, Any]) -> list[dict[str, Any]]:
             raise HTTPException(400, f"「{title}」沒有可匯入的節點")
         keys: set[str] = set()
         clean_nodes: list[dict[str, Any]] = []
-        for index, node in enumerate(nodes):
+        positioned = all(isinstance(node, dict) and node.get("position_x") is not None and node.get("position_y") is not None for node in nodes)
+        for node in nodes:
             if not isinstance(node, dict):
                 raise HTTPException(400, "Invalid node")
             key = str(node.get("key") or "").strip()
@@ -1554,40 +1579,82 @@ def validated_import_diagrams(payload: dict[str, Any]) -> list[dict[str, Any]]:
             if node_type not in ALLOWED_NODE_TYPES or node_type == "info":
                 raise HTTPException(400, f"Invalid node type: {node_type}")
             try:
-                x = round(float(node.get("position_x", (index % 6) * 240)))
-                y = round(float(node.get("position_y", (index // 6) * 180)))
+                x = round(float(node.get("position_x") or 0)) if positioned else 0
+                y = round(float(node.get("position_y") or 0)) if positioned else 0
             except (TypeError, ValueError) as exc:
                 raise HTTPException(400, "Invalid node position") from exc
             raw_names = node.get("character_names") or []
-            if not isinstance(raw_names, list):
-                raise HTTPException(400, "character_names must be a list")
+            raw_effects = node.get("effects") or []
+            if not isinstance(raw_names, list) or not isinstance(raw_effects, list):
+                raise HTTPException(400, "character_names and effects must be lists")
+            effects: list[dict[str, str]] = []
+            for effect in raw_effects[:40]:
+                if not isinstance(effect, dict) or not str(effect.get("variable") or "").strip():
+                    raise HTTPException(400, f"{key} 的旗標效果缺少變數名稱")
+                operation = str(effect.get("operation") or "set")
+                timing = str(effect.get("timing") or "exit")
+                if operation not in EFFECT_OPERATIONS or timing not in {"enter", "exit"}:
+                    raise HTTPException(400, f"{key} 的旗標效果操作或時機不正確")
+                effects.append({"variable": str(effect["variable"]).strip()[:80], "operation": operation, "value": "" if operation == "toggle" else str(effect.get("value") if effect.get("value") is not None else "")[:200], "timing": timing})
             clean_nodes.append({
                 "key": key, "node_type": node_type, "position_x": x, "position_y": y,
                 "title": str(node.get("title") or key).strip()[:200] or key,
                 "summary": str(node.get("summary") or "")[:4000],
+                "purpose": str(node.get("purpose") or "")[:2000],
                 "developer_notes": str(node.get("developer_notes") or "")[:4000],
+                "condition_expression": str(node.get("condition_expression") or "").strip()[:500],
                 "character_names": list(dict.fromkeys(str(name).strip()[:60] for name in raw_names[:40] if str(name).strip())),
                 "time": str(node.get("time") or "").strip()[:120],
                 "location_name": str(node.get("location_name") or "").strip()[:120],
+                "effects": effects,
             })
-        clean_edges: list[dict[str, str]] = []
-        for edge in edges:
-            if not isinstance(edge, dict):
-                raise HTTPException(400, "Invalid edge")
-            source, target = str(edge.get("source") or ""), str(edge.get("target") or "")
-            if source not in keys or target not in keys or source == target:
-                raise HTTPException(400, f"「{title}」有連線指向不存在的節點")
-            edge_type = str(edge.get("edge_type") or "normal")
-            if edge_type not in EDGE_TYPE_LABELS:
-                raise HTTPException(400, f"Invalid edge type: {edge_type}")
-            clean_edges.append({"source": source, "target": target, "edge_type": edge_type, "label": str(edge.get("label") or "")[:200]})
+        clean_edges = [clean_import_edge(edge) for edge in edges]
+        for edge in clean_edges:
+            if edge["source"] not in keys or edge["target"] not in keys or edge["source"] == edge["target"]:
+                raise HTTPException(400, f"「{title}」有連線指向不存在的節點：{edge['source']} → {edge['target']}")
         total_nodes += len(clean_nodes)
-        result.append({"title": title, "summary": str(diagram.get("summary") or "")[:4000], "nodes": clean_nodes, "edges": clean_edges})
+        keys_by_index[index] = keys
+        direction = "DOWN" if str(diagram.get("direction") or "RIGHT").upper() == "DOWN" else "RIGHT"
+        result.append({
+            "index": index, "title": title, "summary": str(diagram.get("summary") or "")[:4000], "direction": direction,
+            "positioned": positioned, "nodes": clean_nodes, "edges": clean_edges,
+        })
     if not result:
         raise HTTPException(400, "沒有勾選任何要匯入的流程圖")
     if total_nodes > 1500:
         raise HTTPException(400, "一次最多匯入 1500 個節點")
-    return result
+    links: list[dict[str, Any]] = []
+    for link in payload.get("links") or []:
+        if not isinstance(link, dict):
+            raise HTTPException(400, "Invalid link")
+        clean = clean_import_edge(link)
+        try:
+            source_chapter, target_chapter = int(link.get("source_chapter")), int(link.get("target_chapter"))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, "Each cross-chapter link needs source_chapter and target_chapter") from exc
+        if source_chapter not in keys_by_index or target_chapter not in keys_by_index:
+            continue
+        if clean["source"] not in keys_by_index[source_chapter] or clean["target"] not in keys_by_index[target_chapter]:
+            raise HTTPException(400, f"跨章連線指向不存在的節點：{clean['source']} → {clean['target']}")
+        links.append({**clean, "source_chapter": source_chapter, "target_chapter": target_chapter})
+    variables: list[dict[str, str]] = []
+    for variable in payload.get("variables") or []:
+        if not isinstance(variable, dict) or not str(variable.get("name") or "").strip():
+            raise HTTPException(400, "Each variable needs a name")
+        data_type = str(variable.get("data_type") or "boolean")
+        if data_type not in VARIABLE_TYPES:
+            raise HTTPException(400, f"Invalid variable type: {data_type}")
+        default = {"boolean": "false", "integer": "0", "string": ""}[data_type]
+        variables.append({
+            "name": str(variable["name"]).strip()[:80], "data_type": data_type,
+            "initial_value": str(variable.get("initial_value") if variable.get("initial_value") is not None else default)[:200],
+            "description": str(variable.get("description") or "")[:1000],
+        })
+    return {"diagrams": result, "links": links, "variables": variables}
+
+
+def validated_import_diagrams(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    return validated_import_plan(payload)["diagrams"]
 
 
 def next_readable_ids(existing: list[str]) -> dict[str, int]:
@@ -1600,6 +1667,31 @@ def next_readable_ids(existing: list[str]) -> dict[str, int]:
     return highest
 
 
+def place_unpositioned_diagrams(session: Session, project_id: str, diagrams: list[dict[str, Any]]) -> None:
+    """Give coordinates to chapters that arrived without them, stacked below the existing route map."""
+    if all(diagram["positioned"] for diagram in diagrams):
+        return
+    existing = session.execute(
+        select(func.min(StoryNode.position_x), func.max(StoryNode.position_y))
+        .join(Chapter, Chapter.id == StoryNode.chapter_id).where(Chapter.project_id == project_id)
+    ).one()
+    origin_x = int(existing[0] or 0)
+    cursor_y = int(existing[1]) + 320 if existing[1] is not None else 0
+    for diagram in diagrams:
+        if diagram["positioned"]:
+            cursor_y = max(cursor_y, max(node["position_y"] for node in diagram["nodes"]) + 320)
+            continue
+        positions, _, height = layered_layout(
+            [node["key"] for node in diagram["nodes"]],
+            [(edge["source"], edge["target"]) for edge in diagram["edges"]],
+            diagram["direction"],
+        )
+        for node in diagram["nodes"]:
+            x, y = positions[node["key"]]
+            node["position_x"], node["position_y"] = origin_x + x, cursor_y + y
+        cursor_y += height + 220
+
+
 @app.post("/api/projects/{project_id}/imports/mermaid")
 def commit_mermaid_import(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     return commit_story_import(project_id, {**payload, "format": "mermaid"})
@@ -1607,26 +1699,43 @@ def commit_mermaid_import(project_id: str, payload: dict[str, Any]) -> dict[str,
 
 @app.post("/api/projects/{project_id}/imports")
 def commit_story_import(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Write a confirmed import plan: new chapters, nodes, links and (optionally) missing character cards."""
-    diagrams = validated_import_diagrams(payload)
-    source = "大綱" if payload.get("format") == "outline" else "Mermaid 流程圖"
+    """Write a confirmed import plan: new chapters, nodes, links, flags and (optionally) missing character cards."""
+    plan = validated_import_plan(payload)
+    diagrams = plan["diagrams"]
+    source = IMPORT_SOURCE_LABELS.get(str(payload.get("format") or ""), "Mermaid 流程圖")
     connect_chapters = bool(payload.get("connect_chapters"))
     create_missing_characters = bool(payload.get("create_missing_characters"))
     with SessionLocal() as session:
         require_project(session, project_id)
+        known_variables = set(session.scalars(select(Variable.name).where(Variable.project_id == project_id)))
+    declared = {variable["name"] for variable in plan["variables"]}
+    missing_variables = sorted({
+        effect["variable"] for diagram in diagrams for node in diagram["nodes"] for effect in node["effects"]
+    } - known_variables - declared)
+    if missing_variables:
+        raise HTTPException(400, f"旗標效果使用了未定義的變數：{'、'.join(missing_variables)}。請在 variables 中宣告。")
     backup = create_project_backup(project_id, "pre_import", force=True)
     created_characters: list[str] = []
     created_chapters: list[str] = []
     created_nodes: list[str] = []
+    created_variables: list[str] = []
     edge_count = 0
     with SessionLocal.begin() as session:
         existing_ids = list(session.scalars(
             select(StoryNode.readable_id).join(Chapter, Chapter.id == StoryNode.chapter_id).where(Chapter.project_id == project_id)
         ))
         counters = next_readable_ids(existing_ids)
+        place_unpositioned_diagrams(session, project_id, diagrams)
         sort_order = max(session.scalars(select(Chapter.sort_order).where(Chapter.project_id == project_id)).all(), default=-1)
         character_ids = {item.name: item.id for item in session.scalars(select(Character).where(Character.project_id == project_id))}
         location_by_name = {item.name: item for item in session.scalars(select(Location).where(Location.project_id == project_id))}
+        variable_by_name = {item.name: item for item in session.scalars(select(Variable).where(Variable.project_id == project_id))}
+        for item in plan["variables"]:
+            if item["name"] not in variable_by_name:
+                variable = Variable(id=f"var-{uuid.uuid4()}", project_id=project_id, **item)
+                session.add(variable)
+                variable_by_name[item["name"]] = variable
+                created_variables.append(variable.id)
         if create_missing_characters:
             for name in dict.fromkeys(name for diagram in diagrams for node in diagram["nodes"] for name in node["character_names"]):
                 if name not in character_ids:
@@ -1634,8 +1743,9 @@ def commit_story_import(project_id: str, payload: dict[str, Any]) -> dict[str, A
                     session.add(character)
                     character_ids[name] = character.id
                     created_characters.append(character.id)
-            session.flush()
+        session.flush()
         chapter_ends: list[tuple[str, str]] = []
+        node_ids_by_chapter: dict[int, dict[str, str]] = {}
         for diagram in diagrams:
             sort_order += 1
             chapter = Chapter(id=f"chapter-{uuid.uuid4()}", project_id=project_id, title=diagram["title"], summary=diagram["summary"] or f"由{source}匯入", sort_order=sort_order, status="draft")
@@ -1648,10 +1758,10 @@ def commit_story_import(project_id: str, payload: dict[str, Any]) -> dict[str, A
                 location = location_by_name.get(item["location_name"])
                 node = StoryNode(
                     id=f"node-{uuid.uuid4()}", chapter_id=chapter.id, readable_id=f"{prefix}{counters[prefix]:03d}",
-                    node_type=item["node_type"], title=item["title"], summary=item["summary"], purpose="", status="draft",
+                    node_type=item["node_type"], title=item["title"], summary=item["summary"], purpose=item["purpose"], status="draft",
                     position_x=item["position_x"], position_y=item["position_y"], location_id=location.id if location else None,
                     location=location.name if location else item["location_name"], time=item["time"],
-                    characters="", developer_notes=item["developer_notes"], cover_url="", condition_expression="",
+                    characters="", developer_notes=item["developer_notes"], cover_url="", condition_expression=item["condition_expression"],
                 )
                 session.add(node)
                 session.flush()
@@ -1661,18 +1771,31 @@ def commit_story_import(project_id: str, payload: dict[str, Any]) -> dict[str, A
                     replace_node_character_links(session, node, linked, project_id)
                 if len(linked) != len(names):
                     node.characters = "、".join(names)
+                for order, effect in enumerate(item["effects"], start=1):
+                    session.add(VariableEffect(
+                        id=f"effect-{uuid.uuid4()}", node_id=node.id, variable_id=variable_by_name[effect["variable"]].id,
+                        sort_order=order, operation=effect["operation"], value=effect["value"], timing=effect["timing"],
+                    ))
                 node_ids[item["key"]] = node.id
                 created_nodes.append(node.id)
             session.flush()
             for node_id in node_ids.values():
                 record_node_revision(session, node_id, f"由{source}匯入建立")
+            node_ids_by_chapter[diagram["index"]] = node_ids
             chapter_ends.append((node_ids[diagram["nodes"][0]["key"]], node_ids[diagram["nodes"][-1]["key"]]))
             for edge in diagram["edges"]:
                 session.add(StoryEdge(
                     id=f"edge-{uuid.uuid4()}", source_node_id=node_ids[edge["source"]], target_node_id=node_ids[edge["target"]],
-                    label=edge["label"], edge_type=edge["edge_type"], condition_expression="",
+                    label=edge["label"], edge_type=edge["edge_type"], condition_expression=edge["condition_expression"],
                 ))
                 edge_count += 1
+        for link in plan["links"]:
+            session.add(StoryEdge(
+                id=f"edge-{uuid.uuid4()}", source_node_id=node_ids_by_chapter[link["source_chapter"]][link["source"]],
+                target_node_id=node_ids_by_chapter[link["target_chapter"]][link["target"]],
+                label=link["label"], edge_type=link["edge_type"], condition_expression=link["condition_expression"],
+            ))
+            edge_count += 1
         if connect_chapters:
             for (_, previous_end), (next_start, _) in zip(chapter_ends, chapter_ends[1:]):
                 session.add(StoryEdge(id=f"edge-{uuid.uuid4()}", source_node_id=previous_end, target_node_id=next_start, label="", edge_type="normal", condition_expression=""))
@@ -1682,7 +1805,7 @@ def commit_story_import(project_id: str, payload: dict[str, Any]) -> dict[str, A
             project.updated_at = now_iso()
     return {
         "chapter_ids": created_chapters, "node_ids": created_nodes, "edge_count": edge_count,
-        "character_ids": created_characters, "backup_id": backup.get("id"),
+        "character_ids": created_characters, "variable_ids": created_variables, "backup_id": backup.get("id"),
     }
 
 
@@ -3909,3 +4032,111 @@ def export_xlsx(project_id: str) -> FileResponse:
         path = EXPORTS / f"{data['project']['name']}_開發資料.xlsx"
         workbook.save(path)
     return FileResponse(path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=path.name)
+
+
+# ---------------------------------------------------------------------------
+# AI agent connection (Model Context Protocol)
+# ---------------------------------------------------------------------------
+
+MCP_MODES = {"off", "read", "write"}
+MCP_LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
+AGENT_EVENTS_LOCK = threading.Lock()
+AGENT_EVENTS: list[dict[str, Any]] = []
+AGENT_EVENT_SEQUENCE = 0
+MCP = McpServer(sys.modules[__name__])
+
+
+def mcp_settings() -> dict[str, Any]:
+    saved = load_json(MCP_SETTINGS_FILE) if MCP_SETTINGS_FILE.is_file() else {}
+    mode = str(saved.get("mode") or "off")
+    return {"mode": mode if mode in MCP_MODES else "off"}
+
+
+def record_agent_event(kind: str, summary: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Remember an agent change so the open editor can refresh, focus the new nodes and offer undo."""
+    global AGENT_EVENT_SEQUENCE
+    with AGENT_EVENTS_LOCK:
+        AGENT_EVENT_SEQUENCE += 1
+        event = {
+            "seq": AGENT_EVENT_SEQUENCE, "kind": kind, "summary": summary, "project_id": ACTIVE_PROJECT_ID,
+            "node_ids": list(result.get("node_ids", [])), "chapter_ids": list(result.get("chapter_ids", [])),
+            "backup_id": result.get("backup_id"), "created_at": now_iso(),
+        }
+        AGENT_EVENTS.append(event)
+        del AGENT_EVENTS[:-50]
+        return event
+
+
+def mcp_connection_info(request: Request) -> dict[str, Any]:
+    server = request.scope.get("server") or ("127.0.0.1", 8000)
+    port = server[1] if isinstance(server, (tuple, list)) and len(server) > 1 else 8000
+    if getattr(sys, "frozen", False):
+        command, args, cwd = str(Path(sys.executable).with_name("ArcADVtools-mcp.exe")), [], ""
+    else:
+        command, args, cwd = sys.executable, ["-m", "backend.mcp_stdio"], str(BUNDLE_ROOT)
+    return {
+        **mcp_settings(), "http_url": f"http://127.0.0.1:{port}/mcp", "stdio_command": command, "stdio_args": args,
+        "stdio_cwd": cwd, "stdio_env": {} if port == 47653 else {"ARCNOTE_MCP_URL": f"http://127.0.0.1:{port}/mcp"},
+    }
+
+
+@app.get("/api/mcp/settings")
+def get_mcp_settings(request: Request) -> dict[str, Any]:
+    return mcp_connection_info(request)
+
+
+@app.put("/api/mcp/settings")
+def put_mcp_settings(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    mode = str(payload.get("mode") or "")
+    if mode not in MCP_MODES:
+        raise HTTPException(400, "mode must be off, read or write")
+    atomic_json_write(MCP_SETTINGS_FILE, {"mode": mode})
+    return mcp_connection_info(request)
+
+
+@app.get("/api/projects/{project_id}/agent-events")
+def get_agent_events(project_id: str, since: int = -1) -> dict[str, Any]:
+    with AGENT_EVENTS_LOCK:
+        latest = AGENT_EVENT_SEQUENCE
+        events = [] if since < 0 else [event for event in AGENT_EVENTS if event["seq"] > since and event["project_id"] == project_id]
+    return {"latest": latest, "events": events}
+
+
+def mcp_request_is_local(request: Request) -> bool:
+    """Reject DNS-rebinding and cross-site requests: only loopback hosts and loopback (or absent) origins."""
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].lower()
+    if host not in MCP_LOCAL_HOSTS:
+        return False
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    match = re.match(r"^https?://([^/:]+|\[[^\]]+\])(:\d+)?$", origin.strip().lower())
+    return bool(match and match.group(1) in MCP_LOCAL_HOSTS)
+
+
+@app.post("/mcp")
+async def mcp_endpoint(request: Request) -> Any:
+    if not mcp_request_is_local(request):
+        return JSONResponse(status_code=403, content={"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": "Only local connections are allowed"}})
+    try:
+        message = await request.json()
+    except ValueError:
+        return JSONResponse(status_code=400, content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+    mode = mcp_settings()["mode"]
+    if isinstance(message, list):
+        responses = [response for item in message if (response := await run_in_threadpool(MCP.handle, item, mode)) is not None]
+        return JSONResponse(responses) if responses else Response(status_code=202)
+    response = await run_in_threadpool(MCP.handle, message, mode)
+    return JSONResponse(response) if response is not None else Response(status_code=202)
+
+
+@app.get("/mcp")
+def mcp_stream_not_offered() -> Response:
+    # This server answers every request directly and never pushes messages, so no SSE stream is offered.
+    return Response(status_code=405, headers={"Allow": "POST"})
+
+
+@app.delete("/mcp")
+def mcp_session_end() -> Response:
+    return Response(status_code=405, headers={"Allow": "POST"})
+

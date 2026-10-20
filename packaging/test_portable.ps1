@@ -15,6 +15,10 @@ if (-not (Test-Path -LiteralPath $executable)) {
 if (-not (Test-Path -LiteralPath $figmaManifest)) {
     throw "找不到 Figma 接收器：$figmaManifest"
 }
+$mcpBridge = Join-Path $PSScriptRoot 'release\ArcADVtools\ArcADVtools-mcp.exe'
+if (-not (Test-Path -LiteralPath $mcpBridge)) {
+    throw "找不到 AI 代理連線程式：$mcpBridge"
+}
 
 $env:ARCADV_DATA_ROOT = $qaResolved
 $env:ARCADV_NO_BROWSER = '1'

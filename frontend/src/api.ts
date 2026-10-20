@@ -1,6 +1,6 @@
 import { seedGraph, seedScripts } from './data/seed'
 import { clearDocumentRecoveryDraft, clearProjectRecoveryDrafts, clearScriptRecoveryDraft, getProjectRecoveryDrafts } from './recoveryDrafts'
-import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, GoogleSheetsPublishResult, GoogleSheetsStatus, ImageAnnotation, ImageAnnotationDocument, Location, MermaidImportPlan, MermaidImportResult, StoryImportFormat, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, RecoveryStatus, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
+import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, GoogleSheetsPublishResult, GoogleSheetsStatus, ImageAnnotation, ImageAnnotationDocument, Location, AgentEvent, McpMode, McpSettings, MermaidImportPlan, MermaidImportResult, StoryImportFormat, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, RecoveryStatus, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
 
 let activeProjectId = localStorage.getItem('story-planner-active-project') || 'project-yumachi'
 
@@ -429,4 +429,16 @@ export async function previewStoryImport(text: string, format: StoryImportFormat
 
 export async function commitStoryImport(plan: MermaidImportPlan): Promise<MermaidImportResult> {
   return request<MermaidImportResult>(`/api/projects/${activeProjectId}/imports`, { method: 'POST', body: JSON.stringify(plan) })
+}
+
+export async function fetchMcpSettings(): Promise<McpSettings> {
+  return request<McpSettings>('/api/mcp/settings')
+}
+
+export async function updateMcpSettings(mode: McpMode): Promise<McpSettings> {
+  return request<McpSettings>('/api/mcp/settings', { method: 'PUT', body: JSON.stringify({ mode }) })
+}
+
+export async function fetchAgentEvents(projectId: string, since: number): Promise<{ latest: number; events: AgentEvent[] }> {
+  return request<{ latest: number; events: AgentEvent[] }>(`/api/projects/${projectId}/agent-events?since=${since}`)
 }

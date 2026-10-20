@@ -378,3 +378,25 @@ export interface MermaidImportResult {
   character_ids: string[]
   backup_id?: string
 }
+
+export type McpMode = 'off' | 'read' | 'write'
+
+export interface McpSettings {
+  mode: McpMode
+  http_url: string
+  stdio_command: string
+  stdio_args: string[]
+  stdio_cwd: string
+  stdio_env: Record<string, string>
+}
+
+export interface AgentEvent {
+  seq: number
+  kind: string
+  summary: string
+  project_id: string
+  node_ids: string[]
+  chapter_ids: string[]
+  backup_id: string | null
+  created_at: string
+}

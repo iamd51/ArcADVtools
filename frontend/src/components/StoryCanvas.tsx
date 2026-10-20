@@ -28,6 +28,9 @@ import '@xyflow/react/dist/style.css'
 type RouteDirection = 'downstream' | 'upstream' | 'connected'
 
 const LAYOUT_DIRECTION_KEY = 'story-planner-layout-direction'
+// Must keep a stable identity: React Flow copies this prop into the same store field that queued
+// fitView() calls use, so a fresh object on every render would overwrite a pending focus request.
+const INITIAL_FIT_OPTIONS = { padding: 0.06, minZoom: 0.6, maxZoom: 1 }
 
 function readLayoutDirection(): LayoutDirection {
   try { return localStorage.getItem(LAYOUT_DIRECTION_KEY) === 'DOWN' ? 'DOWN' : 'RIGHT' } catch { return 'RIGHT' }
@@ -473,7 +476,7 @@ export function StoryCanvas() {
         onMoveEnd={(_, viewport) => setCanvasViewport(viewport)}
         defaultViewport={canvasViewport ?? { x: 0, y: 0, zoom: 1 }}
         fitView={initialFit}
-        fitViewOptions={{ padding: 0.06, minZoom: 0.6, maxZoom: 1 }}
+        fitViewOptions={INITIAL_FIT_OPTIONS}
         zoomOnDoubleClick={false}
         minZoom={0.2}
         maxZoom={1.6}
