@@ -24,8 +24,8 @@ Writers plan stories in documents; programmers need a node graph with flags and 
 | Outline import preview | Play mode |
 | --- | --- |
 | ![Import preview](docs/screenshots/import-preview.png) | ![Play mode](docs/screenshots/play-mode.png) |
-| **An agent edit appears live, with undo** | **Offline HTML play-through for vendors** |
-| ![Agent live edit](docs/screenshots/agent-live-edit.png) | ![Offline HTML](docs/screenshots/offline-html-play.png) |
+| **An agent edit appears live, with undo** | **Flow check: dead ends, unreachable nodes, undefined flags** |
+| ![Agent live edit](docs/screenshots/agent-live-edit.png) | ![Flow check](docs/screenshots/flow-check.png) |
 
 ## Languages
 

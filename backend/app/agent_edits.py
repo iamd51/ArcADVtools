@@ -44,6 +44,15 @@ class ChangePlan:
     graph: dict[str, Any] = field(default_factory=dict)
 
 
+AGENT_MARKERS = {"en": "Created by an AI agent", "ja": "AI エージェントが作成"}
+
+
+def _agent_marker(graph: dict[str, Any]) -> str:
+    """Note added to agent-created nodes, in the project's language (Chinese by default)."""
+    language = str((graph.get("project") or {}).get("language") or "")
+    return AGENT_MARKERS.get(language.split("-")[0].lower(), "由 AI 代理建立")
+
+
 def _text(value: Any, limit: int) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -185,7 +194,7 @@ def plan_changes(graph: dict[str, Any], changes: Any, content: dict[str, dict[st
             "title": _text(change.get("title"), 200) or key, "summary": _text(change.get("summary"), 4000),
             "purpose": _text(change.get("purpose"), 2000), "status": status, "time": _text(change.get("time"), 120),
             "condition_expression": _text(change.get("condition"), 500),
-            "developer_notes": "\n".join(part for part in [_text(change.get("notes"), 4000), "由 AI 代理建立"] if part),
+            "developer_notes": "\n".join(part for part in [_text(change.get("notes"), 4000), _agent_marker(state.graph)] if part),
             "characters": "、".join(names), "character_names": names, "location": location,
             "position_x": 0, "position_y": 0,
         }

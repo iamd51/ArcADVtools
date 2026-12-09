@@ -906,6 +906,21 @@ const en: Record<string, string> = {
   "序章、活動關卡與收尾的線性骨架。": "A linear skeleton: prologue, event stages and wrap-up.",
   "恐怖探索": "Horror exploration",
   "調查、道具條件與多結局流程。": "Investigation, item conditions and multiple endings.",
+  "節點條件「{expr}」成立": "Node condition “{expr}” is met",
+  "節點條件「{expr}」不成立": "Node condition “{expr}” is not met",
+  "條件「{expr}」不成立": "Condition “{expr}” is not met",
+  "無法判斷節點條件：{error}": "Can't evaluate the node condition: {error}",
+  "無法判斷條件：{error}": "Can't evaluate the condition: {error}",
+  "{reason}（目前 {current}）": "{reason} (now {current})",
+  "AI 代理新增了 {chapters} 個章節、{nodes} 個節點、{edges} 條連線": "AI agent added {chapters} chapters, {nodes} nodes and {edges} links",
+  "AI 代理修改了路線圖：{changes}": "AI agent edited the route map: {changes}",
+  "新增 {n} 個節點": "nodes added: {n}",
+  "修改 {n} 個節點": "nodes changed: {n}",
+  "刪除 {n} 個節點": "nodes deleted: {n}",
+  "調整 {n} 條連線": "links adjusted: {n}",
+  "更新旗標設定": "updated flags",
+  "、": ", ",
+  "關閉@mode": "Off",
 }
 
 export default en

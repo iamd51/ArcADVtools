@@ -24,8 +24,8 @@
 | アウトライン取り込みのプレビュー | 試遊モード |
 | --- | --- |
 | ![取り込みプレビュー](docs/screenshots/import-preview.png) | ![試遊モード](docs/screenshots/play-mode.png) |
-| **エージェントの編集が即座に反映（元に戻せる）** | **制作会社向けのオフライン HTML 試遊** |
-| ![エージェントによる編集](docs/screenshots/agent-live-edit.png) | ![オフライン HTML](docs/screenshots/offline-html-play.png) |
+| **エージェントの編集が即座に反映（元に戻せる）** | **フローチェック：行き止まり・到達不能ノード・未定義フラグ** |
+| ![エージェントによる編集](docs/screenshots/agent-live-edit.png) | ![フローチェック](docs/screenshots/flow-check.png) |
 
 ## アウトラインの書き方（日本語）
 
