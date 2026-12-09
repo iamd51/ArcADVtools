@@ -9,7 +9,7 @@ const MODE_OPTIONS: { value: McpMode; label: string; description: string }[] = [
   { value: 'write', label: '可以修改', description: '另可預覽並匯入新的章節（寫入前自動備份）' },
 ]
 
-type SnippetId = 'url' | 'codex' | 'claude-code' | 'json-command' | 'json-url'
+type SnippetId = 'url' | 'grok' | 'codex' | 'claude-code' | 'json-command' | 'json-url'
 
 function tomlString(value: string) {
   return value.includes("'") ? JSON.stringify(value) : `'${value}'`
@@ -27,6 +27,7 @@ function buildSnippets(settings: McpSettings): { id: SnippetId; label: string; h
   ].join('\n')
   return [
     { id: 'url', label: '連線網址', hint: '支援 Streamable HTTP 的代理（多數新工具）直接填這個網址。', text: settings.http_url },
+    { id: 'grok', label: 'Grok Build', hint: '在終端機執行一次即可；也可以把下面的區段加到 ~/.grok/config.toml。之後在 Grok Build 輸入 /mcps 確認已連線。', text: `grok mcp add --transport http arcnote ${settings.http_url}\n\n# 或加到 ~/.grok/config.toml\n[mcp_servers.arcnote]\nurl = ${tomlString(settings.http_url)}` },
     { id: 'codex', label: 'Codex', hint: '加到 ~/.codex/config.toml。網址版較簡單；若你的 Codex 版本不支援網址，改用下面的指令版。', text: `[mcp_servers.arcnote]\nurl = ${tomlString(settings.http_url)}\n\n# 指令啟動版\n# ${codexCommand.split('\n').join('\n# ')}` },
     { id: 'claude-code', label: 'Claude Code', hint: '在終端機執行一次即可。', text: `claude mcp add --transport http arcnote ${settings.http_url}` },
     { id: 'json-command', label: 'JSON（指令啟動）', hint: 'Claude Desktop、WorkBuddy、Cherry Studio 等使用 mcpServers 設定的工具；需先開啟敘事工坊。', text: JSON.stringify({ mcpServers: { arcnote: commandEntry } }, null, 2) },
@@ -69,7 +70,7 @@ export function McpSettingsPanel() {
     <section className="mcp-settings" aria-labelledby="mcp-settings-title">
       <header>
         <span><Bot size={20} /></span>
-        <div><strong id="mcp-settings-title">AI 代理連線（MCP）</strong><p>讓 Codex、Claude、WorkBuddy 等支援 MCP 的 AI 代理讀取路線圖，或把大綱整理成新的章節匯入。</p></div>
+        <div><strong id="mcp-settings-title">AI 代理連線（MCP）</strong><p>讓 Grok Build、Codex、Claude、WorkBuddy 等支援 MCP 的 AI 代理讀取路線圖、把大綱整理成新章節，或用試玩引擎驗證路線。</p></div>
       </header>
       {!settings ? <div className="mcp-loading">{error || <><LoaderCircle className="spin" size={16} />讀取中…</>}</div> : <>
         <div className="mcp-modes" role="radiogroup" aria-label="AI 代理權限">

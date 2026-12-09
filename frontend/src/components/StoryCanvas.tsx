@@ -106,7 +106,7 @@ export function StoryCanvas() {
   const [coverOnly, setCoverOnly] = useState(false)
   const [openMenu, setOpenMenu] = useState<'density' | 'filter' | 'layout' | null>(null)
   const [layoutDirection, setLayoutDirection] = useState<LayoutDirection>(readLayoutDirection)
-  const [layoutByChapter, setLayoutByChapter] = useState(true)
+  const [layoutByChapter, setLayoutByChapter] = useState(false)
   const [layoutBusy, setLayoutBusy] = useState(false)
   const [layoutUndo, setLayoutUndo] = useState<Map<string, LayoutPosition> | null>(null)
   const [layoutError, setLayoutError] = useState('')

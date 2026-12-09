@@ -28,6 +28,8 @@ test('an AI agent connected over MCP adds chapters that appear live and can be u
   await settings.getByRole('radio', { name: /可以修改/ }).click()
   await expect(settings.getByRole('radio', { name: /可以修改/ })).toHaveAttribute('aria-checked', 'true')
   await expect(settings.locator('pre')).toHaveText(MCP_URL)
+  await settings.getByRole('tab', { name: 'Grok Build' }).click()
+  await expect(settings.locator('pre')).toContainText(`grok mcp add --transport http arcnote ${MCP_URL}`)
   await settings.getByRole('tab', { name: 'Codex' }).click()
   await expect(settings.locator('pre')).toContainText('[mcp_servers.arcnote]')
   await screenshot(page, 'mcp-01-settings')
