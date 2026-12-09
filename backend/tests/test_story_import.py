@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from backend.app.story_import import MermaidParseError, parse_mermaid_document
+from backend.app.story_import import MermaidParseError, parse_mermaid_document, parse_story_document
 
 client = TestClient(app)
 assert client.post("/api/projects/project-yumachi/open").status_code == 200
@@ -223,3 +223,20 @@ def test_outline_import_links_characters_connects_chapters_and_creates_missing_c
         assert client.delete(f"/api/chapters/{chapter_id}").status_code == 200
     for character_id in result["character_ids"]:
         assert client.delete(f"/api/characters/{character_id}").status_code == 200
+
+
+def test_outline_accepts_english_and_japanese_field_labels():
+    english = "## Chapter 1\n### 1-1 Ambush\n**Time:** Midnight\n**Location:** Apothecary\n**Enemies:** Restless spirits\n"
+    japanese = "## 第1章\n### 1-1 襲撃\n**時間：** 深夜\n**場所：** 薬屋\n**敵：** 騒ぐ怪異\n"
+    for text, battle_title in ((english, "Battle: Restless spirits"), (japanese, "戦闘：騒ぐ怪異")):
+        nodes = parse_story_document(text, "x", "outline")["diagrams"][0]["nodes"]
+        scene, battle = nodes
+        assert scene["time"] and scene["location_name"]
+        assert battle["node_type"] == "battle"
+        assert battle["title"] == battle_title
+
+
+def test_outline_battle_marker_in_english():
+    nodes = parse_story_document("## Chapter 1\n### 1-1 Fight\n(Battle)\n", "x", "outline")["diagrams"][0]["nodes"]
+    assert [node["node_type"] for node in nodes] == ["scene", "battle"]
+    assert nodes[1]["title"] == "Battle: (enemies not specified)"

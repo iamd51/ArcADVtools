@@ -10,6 +10,7 @@ import { storeDocumentRecoveryDraft, storeScriptRecoveryDraft } from '../recover
 import { useStoryStore } from '../store'
 import type { AssetRecord, ScriptBlock } from '../types'
 import { VariableEffectsEditor } from './VariableEffectsEditor'
+import { t } from '../i18n'
 
 const AssetPicker = lazy(() => import('./AssetPicker').then((module) => ({ default: module.AssetPicker })))
 const RevisionHistoryPanel = lazy(() => import('./RevisionHistoryPanel').then((module) => ({ default: module.RevisionHistoryPanel })))
@@ -100,7 +101,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
       }),
       Table.configure({ resizable: true }), TableRow, TableHeader, TableCell,
       ImageExtension.configure({ allowBase64: true }),
-      Placeholder.configure({ placeholder: '開始撰寫這個節點的完整劇情……' }),
+      Placeholder.configure({ placeholder: t('開始撰寫這個節點的完整劇情……') }),
     ],
     content: '',
     editorProps: { attributes: { class: 'tiptap-editor' } },
@@ -199,7 +200,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   }
 
   const deleteScript = (id: string) => {
-    if (!selectedNodeId || !confirm('確定刪除這一行開發腳本？')) return
+    if (!selectedNodeId || !confirm(t('確定刪除這一行開發腳本？'))) return
     const next = scripts.filter((block) => block.id !== id).map((block, index) => ({ ...block, sort_order: index + 1 }))
     setScripts(next)
     const recoveryStored = graph?.project.id ? storeScriptRecoveryDraft(graph.project.id, selectedNodeId, next) : false
@@ -250,7 +251,7 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
   }
 
   const deleteUnusedAsset = async (asset: AssetRecord) => {
-    if (asset.usages.length || !confirm(`確定刪除未使用素材「${asset.name}」？`)) return
+    if (asset.usages.length || !confirm(t('確定刪除未使用素材「{name}」？', { name: asset.name }))) return
     await removeAsset(asset.id)
     setAssets((current) => current.filter((item) => item.id !== asset.id))
   }
@@ -277,62 +278,62 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
     const file = Array.from(event.clipboardData.items).find((item) => item.type.startsWith('image/'))?.getAsFile()
     if (!file) return
     event.preventDefault()
-    void insertUploadedImage(new File([file], file.name || `貼上圖片-${Date.now()}.png`, { type: file.type }))
+    void insertUploadedImage(new File([file], file.name || t('貼上圖片-{v1}.png', { v1: Date.now() }), { type: file.type }))
   }
 
-  if (!node) return <section className="bottom-editor empty-bottom">選取節點後即可撰寫劇情與開發腳本。</section>
+  if (!node) return <section className="bottom-editor empty-bottom">{t('選取節點後即可撰寫劇情與開發腳本。')}</section>
 
   return (
     <section className={`bottom-editor ${mode === 'page' ? 'node-page-editor' : ''} ${collapsed ? 'is-collapsed' : ''}`}>
       <div className="editor-tabs">
-        <button className={activeTab === 'design' ? 'active' : ''} onClick={() => setActiveTab('design')}>劇情設計</button>
-        <button className={activeTab === 'body' ? 'active' : ''} onClick={() => setActiveTab('body')}>劇情正文</button>
-        <button className={activeTab === 'script' ? 'active' : ''} onClick={() => setActiveTab('script')}>開發腳本</button>
-        <button className={activeTab === 'flow' ? 'active' : ''} onClick={() => setActiveTab('flow')}>流程與變數</button>
-        <button className={activeTab === 'assets' ? 'active' : ''} onClick={() => setActiveTab('assets')}>素材</button>
-        <button className={activeTab === 'history' ? 'active' : ''} onClick={() => void forceSave().then(() => setActiveTab('history'))}>版本紀錄</button>
+        <button className={activeTab === 'design' ? 'active' : ''} onClick={() => setActiveTab('design')}>{t('劇情設計')}</button>
+        <button className={activeTab === 'body' ? 'active' : ''} onClick={() => setActiveTab('body')}>{t('劇情正文')}</button>
+        <button className={activeTab === 'script' ? 'active' : ''} onClick={() => setActiveTab('script')}>{t('開發腳本')}</button>
+        <button className={activeTab === 'flow' ? 'active' : ''} onClick={() => setActiveTab('flow')}>{t('流程與變數')}</button>
+        <button className={activeTab === 'assets' ? 'active' : ''} onClick={() => setActiveTab('assets')}>{t('素材')}</button>
+        <button className={activeTab === 'history' ? 'active' : ''} onClick={() => void forceSave().then(() => setActiveTab('history'))}>{t('版本紀錄')}</button>
         <span className="editor-context">{node.readable_id}　{node.title}</span>
-        {mode === 'panel' && <button className="editor-collapse-button" type="button" aria-expanded={!collapsed} aria-label={collapsed ? '展開底部編輯區' : '收合底部編輯區'} title={collapsed ? '展開底部編輯區' : '收合底部編輯區'} onClick={() => setCollapsed((value) => !value)}>{collapsed ? <ChevronUp size={17} /> : <ChevronDown size={17} />}</button>}
+        {mode === 'panel' && <button className="editor-collapse-button" type="button" aria-expanded={!collapsed} aria-label={collapsed ? t('展開底部編輯區') : t('收合底部編輯區')} title={collapsed ? t('展開底部編輯區') : t('收合底部編輯區')} onClick={() => setCollapsed((value) => !value)}>{collapsed ? <ChevronUp size={17} /> : <ChevronDown size={17} />}</button>}
       </div>
       {activeTab === 'design' && (
         <div className="design-grid">
-          <article><span>劇情摘要</span><p>{node.summary || '尚未設定'}</p></article>
-          <article><span>場景目的</span><p>{node.purpose || '尚未設定'}</p></article>
-          <article><span>登場與時空</span><p>{[node.location, node.time, node.characters].filter(Boolean).join('　／　') || '尚未設定'}</p></article>
-          <article><span>開發備註</span><p>{node.developer_notes || '尚未設定'}</p></article>
-          {node.node_type === 'condition' && <article><span>條件運算式</span><p>{node.condition_expression || '尚未設定'}</p></article>}
+          <article><span>{t('劇情摘要')}</span><p>{node.summary || t('尚未設定')}</p></article>
+          <article><span>{t('場景目的')}</span><p>{node.purpose || t('尚未設定')}</p></article>
+          <article><span>{t('登場與時空')}</span><p>{[node.location, node.time, node.characters].filter(Boolean).join('　／　') || t('尚未設定')}</p></article>
+          <article><span>{t('開發備註')}</span><p>{node.developer_notes || t('尚未設定')}</p></article>
+          {node.node_type === 'condition' && <article><span>{t('條件運算式')}</span><p>{node.condition_expression || t('尚未設定')}</p></article>}
         </div>
       )}
       {(activeTab === 'body' || activeTab === 'script') && (
         <div className={'editor-split ' + (activeTab === 'script' ? 'script-focus' : 'body-focus')}>
           <div className="prose-pane">
             <div className="format-toolbar">
-              <button title="復原" onClick={() => editor?.chain().focus().undo().run()}><Undo2 size={15} /></button>
-              <button title="重做" onClick={() => editor?.chain().focus().redo().run()}><Redo2 size={15} /></button>
+              <button title={t('復原')} onClick={() => editor?.chain().focus().undo().run()}><Undo2 size={15} /></button>
+              <button title={t('重做')} onClick={() => editor?.chain().focus().redo().run()}><Redo2 size={15} /></button>
               <span className="toolbar-divider-mini" />
-              <select onChange={(event) => { const level = Number(event.target.value); if (!level) editor?.chain().focus().setParagraph().run(); else editor?.chain().focus().toggleHeading({ level: level as 1 | 2 | 3 }).run() }} defaultValue="0"><option value="0">段落</option><option value="2">標題</option><option value="3">小標</option></select>
-              <button title="粗體" className={editor?.isActive('bold') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleBold().run()}><Bold size={15} /></button>
-              <button title="斜體" className={editor?.isActive('italic') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleItalic().run()}><Italic size={15} /></button>
-              <button title="底線" className={editor?.isActive('underline') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleUnderline().run()}><Underline size={15} /></button>
-              <button title="項目清單" className={editor?.isActive('bulletList') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleBulletList().run()}><List size={15} /></button>
-              <button title="編號清單" className={editor?.isActive('orderedList') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleOrderedList().run()}><ListOrdered size={15} /></button>
+              <select onChange={(event) => { const level = Number(event.target.value); if (!level) editor?.chain().focus().setParagraph().run(); else editor?.chain().focus().toggleHeading({ level: level as 1 | 2 | 3 }).run() }} defaultValue="0"><option value="0">{t('段落')}</option><option value="2">{t('標題@heading')}</option><option value="3">{t('小標')}</option></select>
+              <button title={t('粗體')} className={editor?.isActive('bold') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleBold().run()}><Bold size={15} /></button>
+              <button title={t('斜體')} className={editor?.isActive('italic') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleItalic().run()}><Italic size={15} /></button>
+              <button title={t('底線')} className={editor?.isActive('underline') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleUnderline().run()}><Underline size={15} /></button>
+              <button title={t('項目清單')} className={editor?.isActive('bulletList') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleBulletList().run()}><List size={15} /></button>
+              <button title={t('編號清單')} className={editor?.isActive('orderedList') ? 'active' : ''} onClick={() => editor?.chain().focus().toggleOrderedList().run()}><ListOrdered size={15} /></button>
               <div className="toolbar-control">
-                <button title="插入連結" className={editor?.isActive('link') || linkPanelOpen ? 'active' : ''} onClick={openLinkPanel}><LinkIcon size={15} /></button>
-                {linkPanelOpen && <div className="toolbar-popover link-popover" onMouseDown={(event) => event.stopPropagation()}><div><strong>文字連結</strong><button title="關閉連結工具" onClick={() => setLinkPanelOpen(false)}><X size={13} /></button></div><input autoFocus aria-label="連結網址" placeholder="https://example.com" value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') applyLink() }} /><footer><button className="remove" disabled={!editor?.isActive('link')} onClick={removeLink}><Link2Off size={13} />移除</button><button className="apply" disabled={!linkUrl.trim()} onClick={applyLink}><Check size={13} />套用</button></footer></div>}
+                <button title={t('插入連結')} className={editor?.isActive('link') || linkPanelOpen ? 'active' : ''} onClick={openLinkPanel}><LinkIcon size={15} /></button>
+                {linkPanelOpen && <div className="toolbar-popover link-popover" onMouseDown={(event) => event.stopPropagation()}><div><strong>{t('文字連結')}</strong><button title={t('關閉連結工具')} onClick={() => setLinkPanelOpen(false)}><X size={13} /></button></div><input autoFocus aria-label={t('連結網址')} placeholder="https://example.com" value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') applyLink() }} /><footer><button className="remove" disabled={!editor?.isActive('link')} onClick={removeLink}><Link2Off size={13} />{t('移除')}</button><button className="apply" disabled={!linkUrl.trim()} onClick={applyLink}><Check size={13} />{t('套用')}</button></footer></div>}
               </div>
-              <button title="插入圖片" className={inlinePickerOpen ? 'active' : ''} onClick={() => setInlinePickerOpen(true)}><ImageIcon size={15} /></button>
+              <button title={t('插入圖片')} className={inlinePickerOpen ? 'active' : ''} onClick={() => setInlinePickerOpen(true)}><ImageIcon size={15} /></button>
               <div className="toolbar-control">
-                <button title="表格工具" className={editor?.isActive('table') || tablePanelOpen ? 'active' : ''} onClick={() => { setTablePanelOpen((value) => !value); setLinkPanelOpen(false) }}><Table2 size={15} /></button>
-                {tablePanelOpen && <div className="toolbar-popover table-popover" onMouseDown={(event) => event.stopPropagation()}><strong>{editor?.isActive('table') ? '編輯表格' : '插入表格'}</strong>{!editor?.isActive('table') ? <button onClick={insertTable}><Table2 size={14} />插入 3 × 3 表格</button> : <><button onClick={() => editor.chain().focus().addRowAfter().run()}><Rows3 size={14} /><Plus size={10} />新增列</button><button onClick={() => editor.chain().focus().addColumnAfter().run()}><Columns3 size={14} /><Plus size={10} />新增欄</button><button onClick={() => editor.chain().focus().deleteRow().run()}><Rows3 size={14} />刪除列</button><button onClick={() => editor.chain().focus().deleteColumn().run()}><Columns3 size={14} />刪除欄</button><button className="danger" onClick={() => { editor.chain().focus().deleteTable().run(); setTablePanelOpen(false) }}><Trash2 size={14} />刪除表格</button></>}</div>}
+                <button title={t('表格工具')} className={editor?.isActive('table') || tablePanelOpen ? 'active' : ''} onClick={() => { setTablePanelOpen((value) => !value); setLinkPanelOpen(false) }}><Table2 size={15} /></button>
+                {tablePanelOpen && <div className="toolbar-popover table-popover" onMouseDown={(event) => event.stopPropagation()}><strong>{editor?.isActive('table') ? t('編輯表格') : t('插入表格')}</strong>{!editor?.isActive('table') ? <button onClick={insertTable}><Table2 size={14} />{t('插入 3 × 3 表格')}</button> : <><button onClick={() => editor.chain().focus().addRowAfter().run()}><Rows3 size={14} /><Plus size={10} />{t('新增列')}</button><button onClick={() => editor.chain().focus().addColumnAfter().run()}><Columns3 size={14} /><Plus size={10} />{t('新增欄')}</button><button onClick={() => editor.chain().focus().deleteRow().run()}><Rows3 size={14} />{t('刪除列')}</button><button onClick={() => editor.chain().focus().deleteColumn().run()}><Columns3 size={14} />{t('刪除欄')}</button><button className="danger" onClick={() => { editor.chain().focus().deleteTable().run(); setTablePanelOpen(false) }}><Trash2 size={14} />{t('刪除表格')}</button></>}</div>}
               </div>
             </div>
-            <div className="prose-scroll" onPasteCapture={pasteImage}>{loading ? <div className="editor-loading">載入內容…</div> : <EditorContent editor={editor} />}</div>
-            <div className="editor-status"><span>字數：{wordCount}</span><span className={contentSaveState === 'saved' ? saveStatus : contentSaveState}>{contentSaveState === 'error' ? '儲存失敗，請先複製內容' : contentSaveState === 'recovery' ? '已保留復原草稿' : contentSaveState === 'saving' || saveStatus === 'saving' ? '儲存中…' : '✓ 已儲存'}</span></div>
+            <div className="prose-scroll" onPasteCapture={pasteImage}>{loading ? <div className="editor-loading">{t('載入內容…')}</div> : <EditorContent editor={editor} />}</div>
+            <div className="editor-status"><span>{t('字數：{count}', { count: wordCount })}</span><span className={contentSaveState === 'saved' ? saveStatus : contentSaveState}>{contentSaveState === 'error' ? t('儲存失敗，請先複製內容') : contentSaveState === 'recovery' ? t('已保留復原草稿') : contentSaveState === 'saving' || saveStatus === 'saving' ? t('儲存中…') : t('✓ 已儲存')}</span></div>
           </div>
           <div className="script-pane">
-            <div className="script-title"><strong>開發腳本</strong><button onClick={addScript}>＋ 新增行</button></div>
+            <div className="script-title"><strong>{t('開發腳本')}</strong><button onClick={addScript}>{t('＋ 新增行')}</button></div>
             <div className="script-scroll">
-              <table><thead><tr><th>行號</th><th>類型</th><th>角色</th><th>內容</th><th>背景</th><th>音效</th><th aria-label="演出詳情" /></tr></thead>
+              <table><thead><tr><th>{t('行號')}</th><th>{t('類型')}</th><th>{t('角色@speaker')}</th><th>{t('內容')}</th><th>{t('背景')}</th><th>{t('音效')}</th><th aria-label={t('演出詳情')} /></tr></thead>
                 <tbody>{scripts.map((block, index) => <Fragment key={block.id}>
                   <tr className={expandedScriptId === block.id ? 'expanded' : ''}>
                     <td>{index + 1}</td>
@@ -341,29 +342,29 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
                     <td><textarea rows={1} value={block.text} onChange={(event) => updateScript(block.id, 'text', event.target.value)} /></td>
                     <td><input list="location-options" value={block.background} onChange={(event) => updateScript(block.id, 'background', event.target.value)} /></td>
                     <td><input value={block.sound} onChange={(event) => updateScript(block.id, 'sound', event.target.value)} /></td>
-                    <td><button className="script-detail-button" title={`編輯第 ${index + 1} 行演出欄位`} onClick={() => setExpandedScriptId((value) => value === block.id ? null : block.id)}><SlidersHorizontal size={13} /></button></td>
+                    <td><button className="script-detail-button" title={t('編輯第 {v1} 行演出欄位', { v1: index + 1 })} onClick={() => setExpandedScriptId((value) => value === block.id ? null : block.id)}><SlidersHorizontal size={13} /></button></td>
                   </tr>
-                  {expandedScriptId === block.id && <tr className="script-detail-row"><td colSpan={7}><div className="script-detail-grid"><label>表情／姿勢<input value={block.expression} onChange={(event) => updateScript(block.id, 'expression', event.target.value)} placeholder="例如：困惑、微笑、轉身" /></label><label>演出指令<textarea rows={2} value={block.command} onChange={(event) => updateScript(block.id, 'command', event.target.value)} placeholder="例如：camera shake 0.3" /></label><label>製作備註<textarea rows={2} value={block.notes} onChange={(event) => updateScript(block.id, 'notes', event.target.value)} placeholder="交付給程式、美術或配音的備註" /></label><button className="delete-script-row" onClick={() => deleteScript(block.id)}><Trash2 size={13} />刪除此行</button></div></td></tr>}
+                  {expandedScriptId === block.id && <tr className="script-detail-row"><td colSpan={7}><div className="script-detail-grid"><label>{t('表情／姿勢')}<input value={block.expression} onChange={(event) => updateScript(block.id, 'expression', event.target.value)} placeholder={t('例如：困惑、微笑、轉身')} /></label><label>{t('演出指令')}<textarea rows={2} value={block.command} onChange={(event) => updateScript(block.id, 'command', event.target.value)} placeholder={t('例如：camera shake 0.3')} /></label><label>{t('製作備註')}<textarea rows={2} value={block.notes} onChange={(event) => updateScript(block.id, 'notes', event.target.value)} placeholder={t('交付給程式、美術或配音的備註')} /></label><button className="delete-script-row" onClick={() => deleteScript(block.id)}><Trash2 size={13} />{t('刪除此行')}</button></div></td></tr>}
                 </Fragment>)}</tbody>
               </table>
               <datalist id="character-options">{graph?.characters.map((item) => <option key={item.id} value={item.name} />)}</datalist>
               <datalist id="location-options">{graph?.locations.map((item) => <option key={item.id} value={item.name} />)}</datalist>
-              {!scripts.length && <div className="empty-script"><p>這個節點還沒有開發腳本。</p><button onClick={addScript}>新增第一行</button></div>}
+              {!scripts.length && <div className="empty-script"><p>{t('這個節點還沒有開發腳本。')}</p><button onClick={addScript}>{t('新增第一行')}</button></div>}
             </div>
           </div>
         </div>
       )}
       {activeTab === 'flow' && <VariableEffectsEditor nodeId={node.id} />}
-      {activeTab === 'history' && <Suspense fallback={<div className="revision-detail-empty">載入版本工具…</div>}><RevisionHistoryPanel nodeId={node.id} initialRevisionId={revisionTargetId ?? ''} onBeforeAction={forceSave} onRestored={async () => { await reloadGraph(); setContentRefreshKey((value) => value + 1) }} /></Suspense>}
+      {activeTab === 'history' && <Suspense fallback={<div className="revision-detail-empty">{t('載入版本工具…')}</div>}><RevisionHistoryPanel nodeId={node.id} initialRevisionId={revisionTargetId ?? ''} onBeforeAction={forceSave} onRestored={async () => { await reloadGraph(); setContentRefreshKey((value) => value + 1) }} /></Suspense>}
       {activeTab === 'assets' && <div className="asset-library-grid">
         {(assets.length ? assets : coverAssets.map((item) => ({ id: item.id, name: item.title, url: String(item.cover_url), thumbnail_url: String(item.cover_url), kind: 'scene', width: 0, height: 0, status: item.status, annotation_count: 0, usages: [{ entity_id: item.id, usage_role: 'cover', label: `${item.readable_id} ${item.title}` }] }))).map((asset) => (
           <figure key={asset.id}>
             <img src={asset.thumbnail_url} alt={asset.name} loading="lazy" decoding="async" />
-            <figcaption><strong>{asset.name}</strong><span>{asset.usages.length ? asset.usages.map((usage) => usage.label).join('、') : '尚未引用'}</span><button className="annotate-asset" onClick={() => setAnnotatingAssetId(asset.id)}><ScanLine size={12} />圖片標註{asset.annotation_count > 0 && <i>{asset.annotation_count}</i>}</button><label className="replace-asset"><RefreshCw size={12} />{replacingAsset === asset.id ? '替換中…' : '替換所有引用'}<input hidden type="file" accept="image/*" disabled={replacingAsset === asset.id} onChange={(event) => void updateAssetFile(asset, event.target.files?.[0])} /></label>{!asset.usages.length && <button className="delete-unused-asset" onClick={() => void deleteUnusedAsset(asset)}><Trash2 size={12} />刪除未使用素材</button>}</figcaption>
+            <figcaption><strong>{asset.name}</strong><span>{asset.usages.length ? asset.usages.map((usage) => usage.label).join('、') : t('尚未引用')}</span><button className="annotate-asset" onClick={() => setAnnotatingAssetId(asset.id)}><ScanLine size={12} />{t('圖片標註')}{asset.annotation_count > 0 && <i>{asset.annotation_count}</i>}</button><label className="replace-asset"><RefreshCw size={12} />{replacingAsset === asset.id ? t('替換中…') : t('替換所有引用')}<input hidden type="file" accept="image/*" disabled={replacingAsset === asset.id} onChange={(event) => void updateAssetFile(asset, event.target.files?.[0])} /></label>{!asset.usages.length && <button className="delete-unused-asset" onClick={() => void deleteUnusedAsset(asset)}><Trash2 size={12} />{t('刪除未使用素材')}</button>}</figcaption>
           </figure>
         ))}
       </div>}
-      {inlinePickerOpen && <Suspense fallback={null}><AssetPicker open title="插入正文圖片" confirmLabel="插入圖片" onClose={() => setInlinePickerOpen(false)} onSelect={insertExistingImage} onUpload={insertUploadedImage} /></Suspense>}
+      {inlinePickerOpen && <Suspense fallback={null}><AssetPicker open title={t('插入正文圖片')} confirmLabel={t('插入圖片')} onClose={() => setInlinePickerOpen(false)} onSelect={insertExistingImage} onUpload={insertUploadedImage} /></Suspense>}
       {annotatingAssetId && <Suspense fallback={null}><ImageAnnotationEditor assetId={annotatingAssetId} onClose={() => setAnnotatingAssetId(null)} onSaved={(count) => setAssets((items) => items.map((item) => item.id === annotatingAssetId ? { ...item, annotation_count: count } : item))} /></Suspense>}
     </section>
   )

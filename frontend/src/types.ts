@@ -112,6 +112,8 @@ export interface ValidationIssue {
   severity: 'error' | 'warning' | 'info'
   entity_id?: string
   message: string
+  /** Values for rendering the message in other languages (see ValidationDrawer). */
+  params?: Record<string, string>
 }
 
 export interface NodeDocument {

@@ -2353,17 +2353,18 @@ def delete_attachment(attachment_id: str) -> dict[str, bool]:
     return {"ok": True}
 
 
-def project_issues(data: dict[str, Any]) -> list[dict[str, str]]:
+def project_issues(data: dict[str, Any]) -> list[dict[str, Any]]:
     nodes = data["nodes"]
     edges = data["edges"]
     node_ids = {node["id"] for node in nodes}
     incoming = {node_id: 0 for node_id in node_ids}
     outgoing: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
-    issues: list[dict[str, str]] = []
+    # Each issue keeps a Chinese `message` and adds `params` so clients can render it in other languages.
+    issues: list[dict[str, Any]] = []
     for edge in edges:
         source, target = edge["source_node_id"], edge["target_node_id"]
         if source not in node_ids or target not in node_ids:
-            issues.append({"code": "失效跳轉", "severity": "error", "entity_id": source if source in node_ids else target, "message": f"連線 {edge['id']} 指向不存在的節點。"})
+            issues.append({"code": "失效跳轉", "severity": "error", "entity_id": source if source in node_ids else target, "message": f"連線 {edge['id']} 指向不存在的節點。", "params": {"edge": edge["id"]}})
             continue
         if edge.get("edge_type") in NON_FLOW_EDGE_TYPES:
             continue
@@ -2373,11 +2374,11 @@ def project_issues(data: dict[str, Any]) -> list[dict[str, str]]:
     starts = [node["id"] for node in formal_nodes if node["readable_id"] == "SC001"] or ([formal_nodes[0]["id"]] if formal_nodes else [])
     for node in nodes:
         if node["node_type"] not in ALLOWED_NODE_TYPES:
-            issues.append({"code": "未知節點類型", "severity": "error", "entity_id": node["id"], "message": f"{node['readable_id']} 使用不支援的節點類型「{node['node_type']}」。"})
+            issues.append({"code": "未知節點類型", "severity": "error", "entity_id": node["id"], "message": f"{node['readable_id']} 使用不支援的節點類型「{node['node_type']}」。", "params": {"id": node["readable_id"], "type": node["node_type"]}})
         if incoming[node["id"]] == 0 and node["id"] not in starts and node["node_type"] not in NON_FLOW_NODE_TYPES:
-            issues.append({"code": "孤立節點", "severity": "warning", "entity_id": node["id"], "message": f"{node['readable_id']} {node['title']} 沒有任何入口。"})
+            issues.append({"code": "孤立節點", "severity": "warning", "entity_id": node["id"], "message": f"{node['readable_id']} {node['title']} 沒有任何入口。", "params": {"id": node["readable_id"], "title": node["title"]}})
         if not outgoing[node["id"]] and node["node_type"] not in ({"ending"} | NON_FLOW_NODE_TYPES):
-            issues.append({"code": "死路", "severity": "warning", "entity_id": node["id"], "message": f"{node['readable_id']} {node['title']} 不是結局但沒有出口。"})
+            issues.append({"code": "死路", "severity": "warning", "entity_id": node["id"], "message": f"{node['readable_id']} {node['title']} 不是結局但沒有出口。", "params": {"id": node["readable_id"], "title": node["title"]}})
     reachable: set[str] = set()
     stack = starts[:]
     while stack:
@@ -2388,7 +2389,7 @@ def project_issues(data: dict[str, Any]) -> list[dict[str, str]]:
         stack.extend(outgoing.get(current, []))
     for node in nodes:
         if node["node_type"] == "ending" and node["id"] not in reachable:
-            issues.append({"code": "不可達結局", "severity": "error", "entity_id": node["id"], "message": f"從起始節點無法到達 {node['readable_id']}。"})
+            issues.append({"code": "不可達結局", "severity": "error", "entity_id": node["id"], "message": f"從起始節點無法到達 {node['readable_id']}。", "params": {"id": node["readable_id"]}})
     known_variables = {variable["name"]: variable for variable in data["variables"]}
     referenced_variables: set[str] = set()
     expressions = [(edge.get("source_node_id"), edge.get("condition_expression", "")) for edge in edges]
@@ -2398,7 +2399,7 @@ def project_issues(data: dict[str, Any]) -> list[dict[str, str]]:
             if name.lower() in {"true", "false", "and", "or", "not"}:
                 continue
             if name not in known_variables:
-                issues.append({"code": "未定義變數", "severity": "warning", "entity_id": entity_id, "message": f"條件引用了尚未定義的變數「{name}」。"})
+                issues.append({"code": "未定義變數", "severity": "warning", "entity_id": entity_id, "message": f"條件引用了尚未定義的變數「{name}」。", "params": {"name": name}})
             else:
                 referenced_variables.add(name)
     changed_variable_ids = {effect["variable_id"] for effect in data.get("variable_effects", [])}
@@ -2408,6 +2409,7 @@ def project_issues(data: dict[str, Any]) -> list[dict[str, str]]:
             issues.append({
                 "code": "變數未被修改", "severity": "info", "entity_id": variable["id"],
                 "message": f"條件使用了「{name}」，但目前沒有任何節點修改它；流程只會使用初始值。",
+                "params": {"name": name},
             })
     visiting: set[str] = set()
     visited: set[str] = set()
@@ -2426,13 +2428,13 @@ def project_issues(data: dict[str, Any]) -> list[dict[str, str]]:
     for node_id in node_ids:
         visit(node_id)
     for node_id in cycle_nodes:
-        issues.append({"code": "循環", "severity": "info", "entity_id": node_id, "message": "此路線包含循環，發布前請確認是刻意設計。"})
+        issues.append({"code": "循環", "severity": "info", "entity_id": node_id, "message": "此路線包含循環，發布前請確認是刻意設計。", "params": {}})
     seen: set[str] = set()
     for node in nodes:
         if node["readable_id"] in seen:
-            issues.append({"code": "編號重複", "severity": "error", "entity_id": node["id"], "message": f"節點編號 {node['readable_id']} 重複。"})
+            issues.append({"code": "編號重複", "severity": "error", "entity_id": node["id"], "message": f"節點編號 {node['readable_id']} 重複。", "params": {"id": node["readable_id"]}})
         seen.add(node["readable_id"])
-    unique: list[dict[str, str]] = []
+    unique: list[dict[str, Any]] = []
     keys: set[tuple[str, str, str]] = set()
     for issue in issues:
         key = (issue["code"], issue.get("entity_id", ""), issue["message"])
@@ -2443,7 +2445,7 @@ def project_issues(data: dict[str, Any]) -> list[dict[str, str]]:
 
 
 @app.post("/api/projects/{project_id}/validate")
-def validate(project_id: str) -> list[dict[str, str]]:
+def validate(project_id: str) -> list[dict[str, Any]]:
     with SessionLocal() as session:
         return project_issues(graph_data(session, project_id))
 

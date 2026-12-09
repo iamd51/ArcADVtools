@@ -46,11 +46,11 @@ SHAPES: list[tuple[str, str, str]] = [
 ENDING_CLASS_RE = re.compile(r"end|ending|final|結局", re.IGNORECASE)
 NOTE_CLASS_RE = re.compile(r"warn|note|todo|memo|備註|注意", re.IGNORECASE)
 TITLE_TYPE_RULES: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"^(注意|備註|待補|待確認|TODO)[：:]?"), "note"),
-    (re.compile(r"^(結局|END\b|Ending)", re.IGNORECASE), "ending"),
-    (re.compile(r"戰鬥|BOSS戰|Boss 戰|迎戰"), "battle"),
-    (re.compile(r"小遊戲|迷你遊戲|mini ?game", re.IGNORECASE), "minigame"),
-    (re.compile(r"^(過場|演出|CG)"), "cutscene"),
+    (re.compile(r"^(注意|備註|待補|待確認|TODO|メモ)[：:]?"), "note"),
+    (re.compile(r"^(結局|END\b|Ending|エンディング)", re.IGNORECASE), "ending"),
+    (re.compile(r"戰鬥|BOSS戰|Boss 戰|迎戰|戦闘|\bbattle\b|\bboss fight\b", re.IGNORECASE), "battle"),
+    (re.compile(r"小遊戲|迷你遊戲|ミニゲーム|mini ?game", re.IGNORECASE), "minigame"),
+    (re.compile(r"^(過場|演出|CG|カットシーン|cutscene)", re.IGNORECASE), "cutscene"),
 ]
 
 
@@ -394,7 +394,7 @@ def parse_mermaid_document(text: str, fallback_title: str = "Mermaid 匯入") ->
 
 MD_HEADING_RE = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t#]*$")
 FIELD_RE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*([^*_:：\n]{1,16}?)\s*[:：]\s*(?:\*\*|__)?\s*(?:[:：]\s*)?(.*)$")
-BATTLE_MARK_RE = re.compile(r"^[（(]\s*戰鬥\s*[）)]$|^【\s*戰鬥\s*】$")
+BATTLE_MARK_RE = re.compile(r"^[（(]\s*(?:戰鬥|戦闘|battle)\s*[）)]$|^【\s*(?:戰鬥|戦闘)\s*】$", re.IGNORECASE)
 RULE_RE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
 PAREN_RE = re.compile(r"[（(][^（）()]*[）)]")
 SECTION_CHARACTER_FIELDS = {"本節登場角色", "登場角色", "出場角色", "登場人物", "出場人物", "角色"}
@@ -403,6 +403,31 @@ ENEMY_FIELDS = {"戰鬥敵人", "敵人", "戰鬥", "Boss", "BOSS"}
 LOCATION_FIELDS = {"主要場景", "場景", "地點"}
 # Unbolded ``標籤：值`` lines count as fields only for these labels, so dialogue such as ``她說：……`` stays in the summary.
 KNOWN_FIELDS = SECTION_CHARACTER_FIELDS | CHAPTER_CHARACTER_FIELDS | ENEMY_FIELDS | LOCATION_FIELDS | {"時間", "目的", "備註", "演出", "BGM", "音樂"}
+# English and Japanese outline labels map onto the Chinese field names above (compared case-insensitively).
+FIELD_ALIASES = {
+    "characters": "登場角色", "character": "登場角色", "cast": "登場角色",
+    "time": "時間", "location": "地點", "setting": "地點", "place": "地點",
+    "enemies": "戰鬥敵人", "enemy": "戰鬥敵人", "battle": "戰鬥敵人",
+    "purpose": "目的", "notes": "備註", "note": "備註", "music": "音樂", "staging": "演出",
+    "登場キャラクター": "登場角色", "キャラクター": "登場角色", "時刻": "時間", "場所": "地點",
+    "敵": "戰鬥敵人", "戦闘": "戰鬥敵人", "メモ": "備註", "備考": "備註", "音楽": "音樂",
+}
+
+
+def canonical_field(label: str) -> str:
+    return FIELD_ALIASES.get(label.casefold(), label)
+
+
+# Titles for battle nodes created from an outline, in the language the outline was written in.
+BATTLE_TITLES = {"zh": ("戰鬥：{}", "（未填寫敵人）"), "en": ("Battle: {}", "(enemies not specified)"), "ja": ("戦闘：{}", "（敵未記入）")}
+
+
+def label_language(label: str) -> str:
+    if label.isascii():
+        return "en"
+    if re.search(r"[\u3040-\u30ff]|敵$|戦闘", label):
+        return "ja"
+    return "zh"
 
 
 def split_names(value: str) -> list[str]:
@@ -444,6 +469,7 @@ class OutlineSection:
     fields: list[tuple[str, str]] = field(default_factory=list)
     enemies: str = ""
     battle: bool = False
+    battle_lang: str = "zh"
     time: str = ""
     location: str = ""
 
@@ -510,29 +536,32 @@ def parse_outline(text: str, fallback_title: str) -> list[OutlineChapter]:
         if BATTLE_MARK_RE.match(line):
             if section is not None:
                 section.battle = True
+                section.battle_lang = label_language(line.strip("（）()【】 "))
             continue
         target_fields = section.fields if section is not None else (chapter.fields if chapter is not None else None)
         field_match = FIELD_RE.match(line)
         bold_label = bool(re.match(r"^(?:[-*+]\s+)?(\*\*|__)", line))
         if field_match and target_fields is not None and len(field_match.group(1)) <= 12 and (
-            bold_label or plain_inline(field_match.group(1)) in KNOWN_FIELDS
+            bold_label or canonical_field(plain_inline(field_match.group(1))) in KNOWN_FIELDS
         ):
             label, value = plain_inline(field_match.group(1)), plain_inline(field_match.group(2))
-            if section is not None and label in SECTION_CHARACTER_FIELDS:
+            canonical = canonical_field(label)
+            if section is not None and canonical in SECTION_CHARACTER_FIELDS:
                 section.characters = split_names(value)
                 continue
-            if section is not None and label == "時間":
+            if section is not None and canonical == "時間":
                 section.time = value
                 continue
-            if section is not None and label in LOCATION_FIELDS and value:
+            if section is not None and canonical in LOCATION_FIELDS and value:
                 places = split_names(value)
                 section.location = base_name(places[0]) if places else ""
                 if len(places) > 1:
                     target_fields.append((label, value))
                 continue
-            if section is not None and label in ENEMY_FIELDS:
+            if section is not None and canonical in ENEMY_FIELDS:
                 section.enemies = value
                 section.battle = True
+                section.battle_lang = label_language(label)
                 continue
             target_fields.append((label, value))
             continue
@@ -552,7 +581,7 @@ def outline_plan(text: str, fallback_title: str) -> dict[str, Any]:
         raise MermaidParseError("找不到可匯入的章節或小節。")
     diagrams: list[dict[str, Any]] = []
     for index, chapter in enumerate(chapters):
-        chapter_cast = next((split_names(value) for label, value in chapter.fields if label in CHAPTER_CHARACTER_FIELDS), [])
+        chapter_cast = next((split_names(value) for label, value in chapter.fields if canonical_field(label) in CHAPTER_CHARACTER_FIELDS), [])
         sections = chapter.sections or [OutlineSection(title=chapter.title, paragraphs=chapter.intro, characters=chapter_cast)]
         nodes: list[dict[str, Any]] = []
         edges: list[dict[str, Any]] = []
@@ -578,9 +607,10 @@ def outline_plan(text: str, fallback_title: str) -> dict[str, Any]:
             previous_key = key
             if section.battle:
                 battle_key = f"{key}B"
-                enemies = section.enemies or "（未填寫敵人）"
+                title_format, no_enemies = BATTLE_TITLES[section.battle_lang]
+                enemies = section.enemies or no_enemies
                 nodes.append({
-                    "key": battle_key, "title": f"戰鬥：{enemies}"[:60], "summary": enemies, "node_type": "battle",
+                    "key": battle_key, "title": title_format.format(enemies)[:60], "summary": enemies, "node_type": "battle",
                     "shape": "outline", "classes": [], "developer_notes": f"大綱匯入：{chapter.title} · {section.title} 的戰鬥",
                     "character_names": list(dict.fromkeys(name for name in names if name)),
                     "time": section.time[:120], "location_name": section.location[:120],

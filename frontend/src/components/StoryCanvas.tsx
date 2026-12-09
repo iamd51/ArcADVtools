@@ -24,6 +24,7 @@ import { useStoryStore } from '../store'
 import type { GraphDensity, ProjectGraph, StoryNodeViewData } from '../types'
 import { storyNodeTypes } from './StoryNodes'
 import '@xyflow/react/dist/style.css'
+import { t } from '../i18n'
 
 type RouteDirection = 'downstream' | 'upstream' | 'connected'
 
@@ -44,9 +45,9 @@ function edgeAppearance(edgeType: string) {
 }
 
 const ROUTE_DIRECTION_LABELS: Record<RouteDirection, string> = {
-  downstream: '起點與後續',
-  upstream: '起點與前置',
-  connected: '前後所有關聯',
+  downstream: t('起點與後續'),
+  upstream: t('起點與前置'),
+  connected: t('前後所有關聯'),
 }
 
 function splitCharacterNames(value: string) {
@@ -352,10 +353,10 @@ export function StoryCanvas() {
         setOpenMenu(null)
         setPendingFit(true)
       } else {
-        setLayoutError('排版結果無法儲存，請稍後再試。')
+        setLayoutError(t('排版結果無法儲存，請稍後再試。'))
       }
     } catch {
-      setLayoutError('自動排版失敗，節點位置沒有變更。')
+      setLayoutError(t('自動排版失敗，節點位置沒有變更。'))
     } finally {
       setLayoutBusy(false)
     }
@@ -392,59 +393,59 @@ export function StoryCanvas() {
   }
 
   return (
-    <section ref={shellRef} className={`canvas-shell ${playing ? 'is-playing' : ''}`} aria-label="劇情路線圖">
+    <section ref={shellRef} className={`canvas-shell ${playing ? 'is-playing' : ''}`} aria-label={t('劇情路線圖')}>
       <div ref={toolbarRef} className="canvas-toolbar">
-        <button className={`tool-button ${mode === 'pan' ? 'active' : ''}`} title="拖曳畫布" onClick={() => setMode('pan')}><Hand size={17} /></button>
-        <button className={`tool-button ${mode === 'select' ? 'active' : ''}`} title="選取節點與連線" onClick={() => setMode('select')}><MousePointer2 size={17} /></button>
+        <button className={`tool-button ${mode === 'pan' ? 'active' : ''}`} title={t('拖曳畫布')} onClick={() => setMode('pan')}><Hand size={17} /></button>
+        <button className={`tool-button ${mode === 'select' ? 'active' : ''}`} title={t('選取節點與連線')} onClick={() => setMode('select')}><MousePointer2 size={17} /></button>
         <span className="toolbar-divider" />
-        <button aria-label="試玩路線" className={`tool-button play-tool ${playing ? 'active' : ''}`} title={playing ? '結束試玩' : '試玩路線：從起點一路選擇分支'} disabled={!graph?.nodes.length} onClick={() => playing ? exitPlay() : startPlay()}><Play size={16} /></button>
+        <button aria-label={t('試玩路線')} className={`tool-button play-tool ${playing ? 'active' : ''}`} title={playing ? t('結束試玩') : t('試玩路線：從起點一路選擇分支')} disabled={!graph?.nodes.length} onClick={() => playing ? exitPlay() : startPlay()}><Play size={16} /></button>
         <span className="toolbar-divider" />
-        <button className="tool-button" title="新增場景" disabled={playing} onClick={() => void addNode('scene', 470, 270)}><Plus size={17} /></button>
-        <button className={`tool-button ${locked ? 'active' : ''}`} title="鎖定位置" onClick={() => setLocked((value) => !value)}><LockKeyhole size={16} /></button>
-        <button className={`tool-button ${mode === 'box' ? 'active' : ''}`} title="框選多個節點" onClick={() => setMode('box')}><Scan size={17} /></button>
-        <button className="tool-button" title="聚焦選取" disabled={!selectedNodeId && !selectedEdgeId} onClick={focusSelected}><Focus size={17} /></button>
-        <button className="tool-button" title="複製節點（Ctrl+D）" disabled={!selectedNodeId} onClick={() => void duplicateSelected()}><Copy size={16} /></button>
-        <button className="tool-button" title="在完整頁面編輯節點" disabled={!selectedNodeId} onClick={() => openNodePage()}><Maximize2 size={16} /></button>
+        <button className="tool-button" title={t('新增場景')} disabled={playing} onClick={() => void addNode('scene', 470, 270)}><Plus size={17} /></button>
+        <button className={`tool-button ${locked ? 'active' : ''}`} title={t('鎖定位置')} onClick={() => setLocked((value) => !value)}><LockKeyhole size={16} /></button>
+        <button className={`tool-button ${mode === 'box' ? 'active' : ''}`} title={t('框選多個節點')} onClick={() => setMode('box')}><Scan size={17} /></button>
+        <button className="tool-button" title={t('聚焦選取')} disabled={!selectedNodeId && !selectedEdgeId} onClick={focusSelected}><Focus size={17} /></button>
+        <button className="tool-button" title={t('複製節點（Ctrl+D）')} disabled={!selectedNodeId} onClick={() => void duplicateSelected()}><Copy size={16} /></button>
+        <button className="tool-button" title={t('在完整頁面編輯節點')} disabled={!selectedNodeId} onClick={() => openNodePage()}><Maximize2 size={16} /></button>
         <span className="toolbar-divider" />
         <div className="canvas-tool-menu">
-          <button aria-label="自動排版" className={`tool-button ${openMenu === 'layout' ? 'active' : ''}`} title="自動排版" disabled={!graph?.nodes.length} onClick={() => setOpenMenu((value) => value === 'layout' ? null : 'layout')}>{layoutBusy ? <LoaderCircle className="spin" size={16} /> : <Network size={16} />}</button>
+          <button aria-label={t('自動排版')} className={`tool-button ${openMenu === 'layout' ? 'active' : ''}`} title={t('自動排版')} disabled={!graph?.nodes.length} onClick={() => setOpenMenu((value) => value === 'layout' ? null : 'layout')}>{layoutBusy ? <LoaderCircle className="spin" size={16} /> : <Network size={16} />}</button>
           {openMenu === 'layout' && <div className="canvas-popover layout-popover">
-            <header><strong>自動排版</strong></header>
-            <p>依連線方向重新排列{activeFilterCount ? '目前篩選顯示的' : '全部'} <b>{filteredGraphNodes.length}</b> 個節點，分支與匯流會自動對齊。</p>
-            <div className="layout-direction" role="radiogroup" aria-label="排版方向">
-              {([['RIGHT', '由左到右'], ['DOWN', '由上到下']] as const).map(([value, label]) => <button key={value} role="radio" aria-checked={layoutDirection === value} className={layoutDirection === value ? 'active' : ''} onClick={() => chooseLayoutDirection(value)}>{label}</button>)}
+            <header><strong>{t('自動排版')}</strong></header>
+            <p>{activeFilterCount ? t('依連線方向重新排列目前篩選顯示的 {count} 個節點，分支與匯流會自動對齊。', { count: filteredGraphNodes.length }) : t('依連線方向重新排列全部 {count} 個節點，分支與匯流會自動對齊。', { count: filteredGraphNodes.length })}</p>
+            <div className="layout-direction" role="radiogroup" aria-label={t('排版方向')}>
+              {([['RIGHT', t('由左到右')], ['DOWN', t('由上到下')]] as const).map(([value, label]) => <button key={value} role="radio" aria-checked={layoutDirection === value} className={layoutDirection === value ? 'active' : ''} onClick={() => chooseLayoutDirection(value)}>{label}</button>)}
             </div>
-            <label className="cover-filter"><input type="checkbox" checked={layoutByChapter} onChange={(event) => setLayoutByChapter(event.target.checked)} />依章節分區排列</label>
-            {locked && <small className="layout-hint">位置已鎖定，請先解除鎖定再排版。</small>}
+            <label className="cover-filter"><input type="checkbox" checked={layoutByChapter} onChange={(event) => setLayoutByChapter(event.target.checked)} />{t('依章節分區排列')}</label>
+            {locked && <small className="layout-hint">{t('位置已鎖定，請先解除鎖定再排版。')}</small>}
             {layoutError && <small className="layout-hint error" role="alert">{layoutError}</small>}
             <footer>
-              <button className="layout-undo" disabled={!layoutUndo || layoutBusy} onClick={() => void undoAutoLayout()}><Undo2 size={12} />復原上次排版</button>
-              <button className="layout-run" disabled={locked || layoutBusy || !filteredGraphNodes.length} onClick={() => void runAutoLayout()}>{layoutBusy ? <LoaderCircle className="spin" size={12} /> : <Network size={12} />}開始排版</button>
+              <button className="layout-undo" disabled={!layoutUndo || layoutBusy} onClick={() => void undoAutoLayout()}><Undo2 size={12} />{t('復原上次排版')}</button>
+              <button className="layout-run" disabled={locked || layoutBusy || !filteredGraphNodes.length} onClick={() => void runAutoLayout()}>{layoutBusy ? <LoaderCircle className="spin" size={12} /> : <Network size={12} />}{t('開始排版')}</button>
             </footer>
           </div>}
         </div>
         <div className="canvas-tool-menu">
-          <button className={`tool-button ${openMenu === 'density' ? 'active' : ''}`} title="節點顯示密度" onClick={() => setOpenMenu((value) => value === 'density' ? null : 'density')}><Layers3 size={16} /></button>
-          {openMenu === 'density' && <div className="canvas-popover density-popover"><strong>節點顯示密度</strong>{([
-            ['rich', '縮圖＋摘要', '顯示完整節點資訊'],
-            ['text', '純文字', '隱藏封面，保留摘要'],
-            ['compact', '緊湊', '只顯示編號與標題'],
+          <button className={`tool-button ${openMenu === 'density' ? 'active' : ''}`} title={t('節點顯示密度')} onClick={() => setOpenMenu((value) => value === 'density' ? null : 'density')}><Layers3 size={16} /></button>
+          {openMenu === 'density' && <div className="canvas-popover density-popover"><strong>{t('節點顯示密度')}</strong>{([
+            ['rich', t('縮圖＋摘要'), t('顯示完整節點資訊')],
+            ['text', t('純文字'), t('隱藏封面，保留摘要')],
+            ['compact', t('緊湊'), t('只顯示編號與標題')],
           ] as const).map(([value, label, description]) => <button key={value} className={density === value ? 'active' : ''} onClick={() => { setDensity(value); setOpenMenu(null) }}><span>{density === value && <Check size={13} />}</span><div><b>{label}</b><small>{description}</small></div></button>)}</div>}
         </div>
         <div className="canvas-tool-menu">
-          <button aria-label="篩選路線圖" className={`tool-button ${openMenu === 'filter' || activeFilterCount ? 'active' : ''}`} title="篩選路線圖" onClick={() => setOpenMenu((value) => value === 'filter' ? null : 'filter')}><ListFilter size={16} />{activeFilterCount > 0 && <i>{activeFilterCount}</i>}</button>
+          <button aria-label={t('篩選路線圖')} className={`tool-button ${openMenu === 'filter' || activeFilterCount ? 'active' : ''}`} title={t('篩選路線圖')} onClick={() => setOpenMenu((value) => value === 'filter' ? null : 'filter')}><ListFilter size={16} />{activeFilterCount > 0 && <i>{activeFilterCount}</i>}</button>
           {openMenu === 'filter' && <div className="canvas-popover filter-popover">
-            <header><strong>篩選路線圖</strong><button disabled={!activeFilterCount} onClick={resetFilters}><RotateCcw size={12} />重設</button></header>
-            <label>章節<select aria-label="章節篩選" value={chapterFilter} onChange={(event) => setChapterFilter(event.target.value)}><option value="all">全部章節</option>{graph?.chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}</select></label>
-            <label>節點類型<select aria-label="節點類型篩選" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}><option value="all">全部類型</option>{STORY_NODE_TYPE_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}{graph?.nodes.some((node) => node.node_type === 'info') && <option value="info">舊版資訊</option>}</select></label>
-            <label>狀態<select aria-label="狀態篩選" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">全部狀態</option><option value="draft">草稿</option><option value="in_progress">進行中</option><option value="review">待確認</option><option value="final">已定稿</option></select></label>
-            <label>登場角色<select aria-label="登場角色篩選" value={characterFilter} onChange={(event) => setCharacterFilter(event.target.value)}><option value="all">全部角色</option>{characterOptions.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
-            <div className="route-filter-divider"><GitBranch size={12} /><strong>路線聚焦</strong></div>
-            <label>起始節點<select aria-label="路線起始節點" value={routeOriginId} onChange={(event) => setRouteOriginId(event.target.value)}><option value="">不限起點</option>{graph?.nodes.map((node) => <option key={node.id} value={node.id}>{node.readable_id}　{node.title}</option>)}</select></label>
-            {selectedGraphNode && selectedGraphNode.id !== routeOriginId && <button className="use-selected-origin" onClick={() => setRouteOriginId(selectedGraphNode.id)}><Focus size={12} />以目前節點 {selectedGraphNode.readable_id} 為起點</button>}
-            <label>顯示方向<select aria-label="路線顯示方向" disabled={!routeOriginId} value={routeDirection} onChange={(event) => setRouteDirection(event.target.value as RouteDirection)}>{Object.entries(ROUTE_DIRECTION_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-            <label className="cover-filter"><input type="checkbox" checked={coverOnly} onChange={(event) => setCoverOnly(event.target.checked)} />只顯示有封面的節點</label>
-            <footer><span>顯示 <b>{filteredGraphNodes.length}</b> / {graph?.nodes.length ?? 0} 個節點{routeOriginId && <> · {ROUTE_DIRECTION_LABELS[routeDirection]}</>}</span><button disabled={!filteredGraphNodes.length} onClick={fitFilteredNodes}><Focus size={11} />聚焦結果</button></footer>
+            <header><strong>{t('篩選路線圖')}</strong><button disabled={!activeFilterCount} onClick={resetFilters}><RotateCcw size={12} />{t('重設')}</button></header>
+            <label>{t('章節')}<select aria-label={t('章節篩選')} value={chapterFilter} onChange={(event) => setChapterFilter(event.target.value)}><option value="all">{t('全部章節')}</option>{graph?.chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}</select></label>
+            <label>{t('節點類型')}<select aria-label={t('節點類型篩選')} value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}><option value="all">{t('全部類型')}</option>{STORY_NODE_TYPE_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}{graph?.nodes.some((node) => node.node_type === 'info') && <option value="info">{t('舊版資訊')}</option>}</select></label>
+            <label>{t('狀態')}<select aria-label={t('狀態篩選')} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">{t('全部狀態')}</option><option value="draft">{t('草稿')}</option><option value="in_progress">{t('進行中')}</option><option value="review">{t('待確認')}</option><option value="final">{t('已定稿')}</option></select></label>
+            <label>{t('登場角色')}<select aria-label={t('登場角色篩選')} value={characterFilter} onChange={(event) => setCharacterFilter(event.target.value)}><option value="all">{t('全部角色')}</option>{characterOptions.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
+            <div className="route-filter-divider"><GitBranch size={12} /><strong>{t('路線聚焦')}</strong></div>
+            <label>{t('起始節點')}<select aria-label={t('路線起始節點')} value={routeOriginId} onChange={(event) => setRouteOriginId(event.target.value)}><option value="">{t('不限起點')}</option>{graph?.nodes.map((node) => <option key={node.id} value={node.id}>{node.readable_id}　{node.title}</option>)}</select></label>
+            {selectedGraphNode && selectedGraphNode.id !== routeOriginId && <button className="use-selected-origin" onClick={() => setRouteOriginId(selectedGraphNode.id)}><Focus size={12} />{t('以目前節點 {id} 為起點', { id: selectedGraphNode.readable_id })}</button>}
+            <label>{t('顯示方向')}<select aria-label={t('路線顯示方向')} disabled={!routeOriginId} value={routeDirection} onChange={(event) => setRouteDirection(event.target.value as RouteDirection)}>{Object.entries(ROUTE_DIRECTION_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            <label className="cover-filter"><input type="checkbox" checked={coverOnly} onChange={(event) => setCoverOnly(event.target.checked)} />{t('只顯示有封面的節點')}</label>
+            <footer><span>{t('顯示 {shown} / {total} 個節點', { shown: filteredGraphNodes.length, total: graph?.nodes.length ?? 0 })}{routeOriginId && <> · {ROUTE_DIRECTION_LABELS[routeDirection]}</>}</span><button disabled={!filteredGraphNodes.length} onClick={fitFilteredNodes}><Focus size={11} />{t('聚焦結果')}</button></footer>
           </div>}
         </div>
       </div>
@@ -501,7 +502,7 @@ export function StoryCanvas() {
         onRestart={(startId) => startPlay(startId)}
         onExit={exitPlay}
       />}
-      {graph && !filteredGraphNodes.length && <div className="canvas-filter-empty"><ListFilter size={24} /><strong>沒有符合條件的節點</strong><span>調整篩選條件，或重設為顯示全部。</span><button onClick={resetFilters}>重設篩選</button></div>}
+      {graph && !filteredGraphNodes.length && <div className="canvas-filter-empty"><ListFilter size={24} /><strong>{t('沒有符合條件的節點')}</strong><span>{t('調整篩選條件，或重設為顯示全部。')}</span><button onClick={resetFilters}>{t('重設篩選')}</button></div>}
     </section>
   )
 }

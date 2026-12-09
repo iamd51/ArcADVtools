@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { createChapter, createCharacter, createEdge, createLocation, createNode, createVariable, duplicateNode as cloneNode, fetchGraph, patchNode, removeChapter, removeCharacter, removeEdge, removeLocation, removeNode, removeVariable, saveNodePositions, saveVariableEffects, updateChapter, updateCharacter, updateEdge as patchEdge, updateLocation, updateVariable, validateProject } from './api'
 import { getStoryNodeType } from './nodeTypes'
 import type { Chapter, Character, Location, ProjectGraph, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
+import { t } from './i18n'
 
 type SaveStatus = 'saved' | 'saving' | 'error'
 export type RailSection = '結構' | '素材' | '角色' | '地點' | '變數' | '設定'
@@ -221,7 +222,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     const node: StoryNodeData = {
       id, chapter_id: graph.chapters[1]?.id ?? graph.chapters[0].id,
       readable_id: nextReadableId(graph.nodes, type),
-      node_type: type, title: `未命名${getStoryNodeType(type).shortLabel}節點`, summary: '輸入本段劇情摘要。', purpose: '', status: 'draft',
+      node_type: type, title: t('未命名{v1}節點', { v1: getStoryNodeType(type).shortLabel }), summary: t('輸入本段劇情摘要。'), purpose: '', status: 'draft',
       location_id: null, location: '', time: '', character_ids: [], characters: '', developer_notes: '', position_x: x, position_y: y,
     }
     set({ graph: { ...graph, nodes: [...graph.nodes, node] }, selectedNodeId: id, saveStatus: 'saving' })
@@ -245,7 +246,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       ...source,
       id: `node-${crypto.randomUUID()}`,
       readable_id: nextReadableId(graph.nodes, source.node_type),
-      title: `${source.title} 副本`,
+      title: t('{title} 副本', { title: source.title }),
       position_x: source.position_x + 36,
       position_y: source.position_y + 36,
     }
@@ -298,7 +299,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   addChapter: async () => {
     const graph = get().graph
     if (!graph) return null
-    const item: Chapter = { id: `chapter-${crypto.randomUUID()}`, title: '新章節', summary: '', sort_order: graph.chapters.length, status: 'draft' }
+    const item: Chapter = { id: `chapter-${crypto.randomUUID()}`, title: t('新章節'), summary: '', sort_order: graph.chapters.length, status: 'draft' }
     set({ graph: { ...graph, chapters: [...graph.chapters, item] }, saveStatus: 'saving' })
     try { await createChapter(item); set({ saveStatus: 'saved' }); return item.id }
     catch { set({ graph, saveStatus: 'error' }); return null }
@@ -313,16 +314,16 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   },
   deleteChapter: async (id) => {
     const graph = get().graph
-    if (!graph) return '專案尚未載入。'
-    if (graph.nodes.some((node) => node.chapter_id === id)) return '章節仍包含節點，請先移動或刪除其中的節點。'
-    if (graph.chapters.length <= 1) return '專案至少需要保留一個章節。'
+    if (!graph) return t('專案尚未載入。')
+    if (graph.nodes.some((node) => node.chapter_id === id)) return t('章節仍包含節點，請先移動或刪除其中的節點。')
+    if (graph.chapters.length <= 1) return t('專案至少需要保留一個章節。')
     try {
       await removeChapter(id)
       const chapters = graph.chapters.filter((row) => row.id !== id).map((row, index) => ({ ...row, sort_order: index }))
       set({ graph: { ...graph, chapters }, saveStatus: 'saved' })
       await Promise.all(chapters.map(updateChapter))
       return null
-    } catch { set({ saveStatus: 'error' }); return '刪除章節失敗。' }
+    } catch { set({ saveStatus: 'error' }); return t('刪除章節失敗。') }
   },
   moveChapter: async (id, direction) => {
     const graph = get().graph
@@ -337,7 +338,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     try { await Promise.all(chapters.map(updateChapter)); set({ saveStatus: 'saved' }) }
     catch { set({ graph, saveStatus: 'error' }) }
   },
-  addCharacter: async () => addReference(get, set, 'characters', { id: `character-${crypto.randomUUID()}`, name: '新角色', role: '', description: '', notes: '', status: 'draft' }, createCharacter),
+  addCharacter: async () => addReference(get, set, 'characters', { id: `character-${crypto.randomUUID()}`, name: t('新角色'), role: '', description: '', notes: '', status: 'draft' }, createCharacter),
   editCharacter: async (item) => {
     const graph = get().graph
     if (!graph) return
@@ -354,7 +355,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     } catch { set({ graph, saveStatus: 'error' }) }
   },
   deleteCharacter: async (id) => deleteReference(get, set, 'characters', id, removeCharacter),
-  addLocation: async () => addReference(get, set, 'locations', { id: `location-${crypto.randomUUID()}`, name: '新地點', region: '', description: '', notes: '', status: 'draft' }, createLocation),
+  addLocation: async () => addReference(get, set, 'locations', { id: `location-${crypto.randomUUID()}`, name: t('新地點'), region: '', description: '', notes: '', status: 'draft' }, createLocation),
   editLocation: async (item) => {
     const graph = get().graph
     if (!graph) return

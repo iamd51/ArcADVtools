@@ -1,6 +1,6 @@
 # ArcNote · 敘事工坊
 
-**English** · [繁體中文](README.zh-TW.md)
+**English** · [日本語](README.ja.md) · [繁體中文](README.zh-TW.md)
 
 [![CI](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml/badge.svg)](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -11,12 +11,12 @@ Writers plan stories in documents; programmers need a node graph with flags and 
 
 ![Route map editor](docs/screenshots/route-map.png)
 
-> The interface is currently in Traditional Chinese. Code, tests and this README are in English; the in-depth design docs under `docs/` are in Chinese.
+> **English, Japanese and Traditional Chinese interface.** ArcNote follows your system language on first launch; switch any time under **Settings → Language**. Your project content is never auto-translated. The in-depth design docs under `docs/` are in Chinese.
 
 ## What it does
 
 - **Visual route map** — nine node types (scene, player choice, condition, battle, mini-game, cutscene, junction, ending, design note), conditional edges, flag effects on enter/exit, route focus filters and flow validation (dead ends, unreachable endings, cycles, undefined flags).
-- **Outline → route map** — paste a chapter outline (`## Chapter` / `### Section`), Mermaid flowcharts, or a whole Notion page. ArcNote previews the chapters, nodes, cast and battles it will create, then builds and auto-lays them out (ELK layered layout).
+- **Outline → route map** — paste a chapter outline (`## Chapter` / `### Section`, with `**Characters:**`, `**Time:**`, `**Location:**`, `**Enemies:**` fields in English, Japanese or Chinese), Mermaid flowcharts, or a whole Notion page. ArcNote previews the chapters, nodes, cast and battles it will create, then builds and auto-lays them out (ELK layered layout).
 - **Play mode** — walk a route on the same canvas: the camera follows the current node, available choices glow, flags and conditions are evaluated for real, and blocked choices explain why. The exported **offline HTML** has the same play mode, so a vendor can open one file and check a branch without installing anything.
 - **AI agents over MCP** — a built-in [Model Context Protocol](https://modelcontextprotocol.io) server lets Grok Build, Codex, Claude and other agents read the project, import outlines, edit existing routes and **verify every branch with the play engine**. Every write is previewed first, backed up, and appears live in the editor with one-click undo.
 - **Production tooling** — rich-text prose and structured dev scripts, node revision history, automatic backups and safe recovery, non-destructive image annotations, exports to HTML / PDF / XLSX, one-way Google Sheets publishing and a Figma receiver plugin.
@@ -27,9 +27,19 @@ Writers plan stories in documents; programmers need a node graph with flags and 
 | **An agent edit appears live, with undo** | **Offline HTML play-through for vendors** |
 | ![Agent live edit](docs/screenshots/agent-live-edit.png) | ![Offline HTML](docs/screenshots/offline-html-play.png) |
 
+## Languages
+
+| | UI | Outline import labels | Example |
+| --- | --- | --- | --- |
+| English | ✓ | `Characters` `Time` `Location` `Enemies` `(Battle)` | `**Characters:** Hero, Lily` |
+| 日本語 | ✓ | `登場人物` `時間` `場所` `敵` `（戦闘）` | `**登場人物：** 主人公、鈴蘭` |
+| 繁體中文 | ✓ | `登場角色` `時間` `地點` `戰鬥敵人` `（戰鬥）` | `**登場角色：** 主角、鈴蘭` |
+
+UI strings live in [`frontend/src/locales/`](frontend/src/locales) (`en.ts`, `ja.ts`); the Traditional Chinese source text doubles as the translation key, so adding a language is one new dictionary file plus an entry in [`frontend/src/i18n.ts`](frontend/src/i18n.ts). Flow-check results from the backend carry structured parameters, so they are shown in the active language as well.
+
 ## Build with Grok
 
-Grok Build supports MCP natively. With ArcNote running and **Settings → AI 代理連線 (MCP)** set to *read* or *write*:
+Grok Build supports MCP natively. With ArcNote running and **Settings → AI agent connection (MCP)** set to *read* or *write*:
 
 ```bash
 grok mcp add --transport http arcnote http://127.0.0.1:47653/mcp
@@ -93,8 +103,8 @@ More: [architecture](docs/architecture.md) · [design decisions](docs/decisions.
 ## Tests
 
 ```bash
-npm test               # 67 backend/desktop tests, 3 play-engine tests, production build
-npm run test:e2e       # 18 Playwright end-to-end flows
+npm test               # 69 backend/desktop tests, 3 play-engine tests, production build
+npm run test:e2e       # 19 Playwright end-to-end flows (incl. language switching)
 npm run test:performance
 ```
 
