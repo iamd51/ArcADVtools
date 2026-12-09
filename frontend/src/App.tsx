@@ -10,6 +10,7 @@ import { TopBar } from './components/TopBar'
 import { ValidationDrawer } from './components/ValidationDrawer'
 import { useStoryStore } from './store'
 import type { RecoveryStatus } from './types'
+import { t } from './i18n'
 
 const RevisionCenter = lazy(() => import('./components/RevisionCenter').then((module) => ({ default: module.RevisionCenter })))
 const RecoveryDialog = lazy(() => import('./components/RecoveryDialog').then((module) => ({ default: module.RecoveryDialog })))
@@ -121,7 +122,7 @@ export default function App() {
       }
       if (event.key !== 'Delete') return
       const node = graph?.nodes.find((item) => item.id === selectedNodeId)
-      const message = selectedEdgeId ? '確定刪除選取的連線？' : node ? `確定刪除 ${node.readable_id} ${node.title}？相關連線也會移除。` : ''
+      const message = selectedEdgeId ? t('確定刪除選取的連線？') : node ? t('確定刪除 {readable_id} {title}？相關連線也會移除。', { readable_id: node.readable_id, title: node.title }) : ''
       if (message && window.confirm(message)) void deleteSelected()
     }
     window.addEventListener('keydown', handleKey)
@@ -129,18 +130,18 @@ export default function App() {
   }, [closeNodePage, closeRevisionCenter, copiedNodeId, copySelected, deleteSelected, duplicateSelected, graph, pasteCopied, selectedEdgeId, selectedNodeId, workspaceView])
 
   if (startupRecovery === undefined) {
-    return <div className="app-startup" role="status">正在檢查專案資料…</div>
+    return <div className="app-startup" role="status">{t('正在檢查專案資料…')}</div>
   }
 
   if (startupRecovery?.safe_mode) {
-    return <Suspense fallback={<div className="app-startup" role="status">正在載入安全復原模式…</div>}><DatabaseRecoveryScreen initialStatus={startupRecovery} /></Suspense>
+    return <Suspense fallback={<div className="app-startup" role="status">{t('正在載入安全復原模式…')}</div>}><DatabaseRecoveryScreen initialStatus={startupRecovery} /></Suspense>
   }
 
   return (
     <div className="app-shell">
       <TopBar />
       <div className={'app-body ' + (workspaceView !== 'canvas' ? 'node-page-mode' : '')}>
-        {workspaceView === 'node' ? <NodeWorkspace /> : workspaceView === 'revisions' ? <Suspense fallback={<div className="revision-center-loading">載入版本中心…</div>}><RevisionCenter /></Suspense> : <>
+        {workspaceView === 'node' ? <NodeWorkspace /> : workspaceView === 'revisions' ? <Suspense fallback={<div className="revision-center-loading">{t('載入版本中心…')}</div>}><RevisionCenter /></Suspense> : <>
           <LeftSidebar />
           <main className="workspace">
             <StoryCanvas />

@@ -2,27 +2,28 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowUpRight, Check, Hash, LoaderCircle, MousePointer2, Save, ScanLine, Square, Trash2, Type, X } from 'lucide-react'
 import { fetchAssetAnnotations, fetchCoverAnnotations, saveAssetAnnotations } from '../api'
 import type { ImageAnnotation, ImageAnnotationDocument, ImageAnnotationType } from '../types'
+import { t } from '../i18n'
 
 type Tool = 'select' | ImageAnnotationType
 type Point = { x: number; y: number }
 
 const COLORS = ['#ef4444', '#f59e0b', '#176fe5', '#22c55e', '#ffffff']
 const TOOL_OPTIONS: Array<{ value: Tool; label: string; hint: string; icon: typeof MousePointer2 }> = [
-  { value: 'select', label: '選取', hint: '選取與編輯標註', icon: MousePointer2 },
-  { value: 'arrow', label: '箭頭', hint: '拖曳指出重點', icon: ArrowUpRight },
-  { value: 'rectangle', label: '矩形', hint: '框出畫面區域', icon: Square },
-  { value: 'number', label: '編號', hint: '點擊放置順序', icon: Hash },
-  { value: 'text', label: '文字', hint: '點擊加入說明', icon: Type },
-  { value: 'blur', label: '模糊', hint: '拖曳遮蔽內容', icon: ScanLine },
+  { value: 'select', label: t('選取'), hint: t('選取與編輯標註'), icon: MousePointer2 },
+  { value: 'arrow', label: t('箭頭'), hint: t('拖曳指出重點'), icon: ArrowUpRight },
+  { value: 'rectangle', label: t('矩形'), hint: t('框出畫面區域'), icon: Square },
+  { value: 'number', label: t('編號'), hint: t('點擊放置順序'), icon: Hash },
+  { value: 'text', label: t('文字'), hint: t('點擊加入說明'), icon: Type },
+  { value: 'blur', label: t('模糊'), hint: t('拖曳遮蔽內容'), icon: ScanLine },
 ]
 
 const TYPE_LABELS: Record<ImageAnnotationType, string> = {
-  arrow: '箭頭', rectangle: '矩形', number: '編號', text: '文字', blur: '模糊',
+  arrow: t('箭頭'), rectangle: t('矩形'), number: t('編號'), text: t('文字'), blur: t('模糊'),
 }
 
 function annotationLabel(annotation: ImageAnnotation) {
-  if (annotation.type === 'number') return `編號 ${annotation.number}`
-  if (annotation.type === 'text') return annotation.text || '文字標註'
+  if (annotation.type === 'number') return t('編號 {number}', { number: annotation.number })
+  if (annotation.type === 'text') return annotation.text || t('文字標註')
   return TYPE_LABELS[annotation.type]
 }
 
@@ -56,7 +57,7 @@ function AnnotationOverlay({ annotations, width, height, selectedId, onSelect }:
     {annotations.filter((item) => item.type === 'blur').map((item) => <button
       key={item.id}
       type="button"
-      aria-label={`選取${annotationLabel(item)}`}
+      aria-label={t('選取{v1}', { v1: annotationLabel(item) })}
       className={`annotation-blur ${selectedId === item.id ? 'selected' : ''}`}
       style={{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${(item.width ?? 0) * 100}%`, height: `${(item.height ?? 0) * 100}%` }}
       onPointerDown={(event) => { event.stopPropagation(); onSelect?.(item.id) }}
@@ -93,13 +94,13 @@ export function ImageAnnotationEditor({ assetId, nodeId, onClose, onSaved }: {
 
   useEffect(() => {
     let current = true
-    const request = assetId ? fetchAssetAnnotations(assetId) : nodeId ? fetchCoverAnnotations(nodeId) : Promise.reject(new Error('找不到圖片素材'))
+    const request = assetId ? fetchAssetAnnotations(assetId) : nodeId ? fetchCoverAnnotations(nodeId) : Promise.reject(new Error(t('找不到圖片素材')))
     request.then((value) => {
       if (!current) return
       setDocument(value)
       setAnnotations(value.annotations)
       setBaseline(JSON.stringify(value.annotations))
-    }).catch(() => { if (current) setError('這張圖片尚未納入素材庫，請重新匯入或從素材庫選擇。') })
+    }).catch(() => { if (current) setError(t('這張圖片尚未納入素材庫，請重新匯入或從素材庫選擇。')) })
     return () => { current = false }
   }, [assetId, nodeId])
 
@@ -109,7 +110,7 @@ export function ImageAnnotationEditor({ assetId, nodeId, onClose, onSaved }: {
   const nextNumber = useMemo(() => Math.max(0, ...annotations.filter((item) => item.type === 'number').map((item) => item.number ?? 0)) + 1, [annotations])
 
   const close = () => {
-    if (dirty && !confirm('尚有未儲存的圖片標註，確定關閉？')) return
+    if (dirty && !confirm(t('尚有未儲存的圖片標註，確定關閉？'))) return
     onClose()
   }
 
@@ -142,7 +143,7 @@ export function ImageAnnotationEditor({ assetId, nodeId, onClose, onSaved }: {
       setAnnotations((items) => [...items, item]); setSelectedId(item.id); return
     }
     if (tool === 'text') {
-      const item: ImageAnnotation = { id: `annotation-${crypto.randomUUID()}`, type: 'text', color, x: point.x, y: point.y, text: '輸入標註' }
+      const item: ImageAnnotation = { id: `annotation-${crypto.randomUUID()}`, type: 'text', color, x: point.x, y: point.y, text: t('輸入標註') }
       setAnnotations((items) => [...items, item]); setSelectedId(item.id); setTool('select'); return
     }
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -184,24 +185,24 @@ export function ImageAnnotationEditor({ assetId, nodeId, onClose, onSaved }: {
       setBaseline(JSON.stringify(result.annotations))
       onSaved?.(result.annotations.length)
     } catch {
-      setError('標註儲存失敗，請檢查內容後再試一次。')
+      setError(t('標註儲存失敗，請檢查內容後再試一次。'))
     } finally {
       setSaving(false)
     }
   }
 
   return <div className="annotation-backdrop" role="presentation">
-    <section className="annotation-editor" role="dialog" aria-modal="true" aria-label="圖片標註編輯器">
-      <header className="annotation-header"><div><span className="annotation-title-icon"><ArrowUpRight size={18} /></span><span><strong>圖片標註</strong><small>{document ? `${document.name} · ${document.width} × ${document.height}` : '正在載入圖片…'}</small></span></div><div className="annotation-header-actions"><span className={dirty ? 'dirty' : ''}>{dirty ? '有未儲存變更' : '所有標註已儲存'}</span><button className="button primary" disabled={!dirty || saving || !document} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}儲存標註</button><button title="關閉圖片標註" onClick={close}><X size={18} /></button></div></header>
+    <section className="annotation-editor" role="dialog" aria-modal="true" aria-label={t('圖片標註編輯器')}>
+      <header className="annotation-header"><div><span className="annotation-title-icon"><ArrowUpRight size={18} /></span><span><strong>{t('圖片標註')}</strong><small>{document ? `${document.name} · ${document.width} × ${document.height}` : t('正在載入圖片…')}</small></span></div><div className="annotation-header-actions"><span className={dirty ? 'dirty' : ''}>{dirty ? t('有未儲存變更') : t('所有標註已儲存')}</span><button className="button primary" disabled={!dirty || saving || !document} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}{t('儲存標註')}</button><button title={t('關閉圖片標註')} onClick={close}><X size={18} /></button></div></header>
       <div className="annotation-body">
-        <aside className="annotation-tools"><strong>標註工具</strong>{TOOL_OPTIONS.map((item) => { const Icon = item.icon; return <button key={item.value} className={tool === item.value ? 'active' : ''} onClick={() => setTool(item.value)}><span><Icon size={16} /></span><div><b>{item.label}</b><small>{item.hint}</small></div>{tool === item.value && <Check size={13} />}</button> })}<div className="annotation-colors"><strong>標註顏色</strong><div>{COLORS.map((value) => <button key={value} aria-label={`標註顏色 ${value}`} className={color === value ? 'active' : ''} style={{ backgroundColor: value }} onClick={() => { setColor(value); if (selected) updateSelected({ color: value }) }} />)}</div></div><p>拖曳建立箭頭、矩形或模糊區域；點擊放置編號與文字。</p></aside>
+        <aside className="annotation-tools"><strong>{t('標註工具')}</strong>{TOOL_OPTIONS.map((item) => { const Icon = item.icon; return <button key={item.value} className={tool === item.value ? 'active' : ''} onClick={() => setTool(item.value)}><span><Icon size={16} /></span><div><b>{item.label}</b><small>{item.hint}</small></div>{tool === item.value && <Check size={13} />}</button> })}<div className="annotation-colors"><strong>{t('標註顏色')}</strong><div>{COLORS.map((value) => <button key={value} aria-label={t('標註顏色 {value}', { value })} className={color === value ? 'active' : ''} style={{ backgroundColor: value }} onClick={() => { setColor(value); if (selected) updateSelected({ color: value }) }} />)}</div></div><p>{t('拖曳建立箭頭、矩形或模糊區域；點擊放置編號與文字。')}</p></aside>
         <main className="annotation-canvas-shell">
-          {error && <div className="annotation-load-error"><ScanLine size={26} /><strong>{error}</strong><button onClick={close}>返回</button></div>}
-          {!error && !document && <div className="annotation-loading"><LoaderCircle className="spin" size={24} />載入原圖與標註…</div>}
+          {error && <div className="annotation-load-error"><ScanLine size={26} /><strong>{error}</strong><button onClick={close}>{t('返回')}</button></div>}
+          {!error && !document && <div className="annotation-loading"><LoaderCircle className="spin" size={24} />{t('載入原圖與標註…')}</div>}
           {document && <div className="annotation-image-frame" data-tool={tool} data-testid="annotation-stage" style={{ aspectRatio: `${document.width} / ${document.height}` }} onPointerDown={beginDraw} onPointerMove={moveDraw} onPointerUp={finishDraw}><img draggable={false} src={document.url} alt={document.name} /><AnnotationOverlay annotations={visibleAnnotations} width={document.width} height={document.height} selectedId={selectedId} onSelect={(id) => { setSelectedId(id); setTool('select') }} /></div>}
-          <footer><span>所有座標以圖片比例保存，替換同一素材時仍會保留標註。</span><span>{annotations.length} 個標註</span></footer>
+          <footer><span>{t('所有座標以圖片比例保存，替換同一素材時仍會保留標註。')}</span><span>{t('{count} 個標註', { count: annotations.length })}</span></footer>
         </main>
-        <aside className="annotation-layers"><header><strong>標註清單</strong><span>{annotations.length}</span></header><div className="annotation-layer-list">{annotations.map((item, index) => <button key={item.id} className={selectedId === item.id ? 'active' : ''} onClick={() => { setSelectedId(item.id); setTool('select') }}><i style={{ background: item.type === 'blur' ? '#94a3b8' : item.color }} /><span><strong>{annotationLabel(item)}</strong><small>標註 {index + 1}</small></span></button>)}{!annotations.length && <div className="annotation-empty"><ArrowUpRight size={22} /><strong>尚無標註</strong><span>從左側選擇工具開始。</span></div>}</div>{selected && <section className="annotation-properties"><header><strong>編輯標註</strong><button title="刪除標註" onClick={() => { setAnnotations((items) => items.filter((item) => item.id !== selected.id)); setSelectedId(null) }}><Trash2 size={14} /></button></header><label>類型<input readOnly value={TYPE_LABELS[selected.type]} /></label>{selected.type === 'text' && <label>文字<textarea autoFocus rows={4} maxLength={300} value={selected.text ?? ''} onChange={(event) => updateSelected({ text: event.target.value })} /></label>}{selected.type === 'number' && <label>編號<input type="number" min={1} max={999} value={selected.number ?? 1} onChange={(event) => updateSelected({ number: Math.max(1, Math.min(999, Number(event.target.value) || 1)) })} /></label>}<label>顏色<div className="property-colors">{COLORS.map((value) => <button key={value} aria-label={`套用顏色 ${value}`} className={selected.color === value ? 'active' : ''} style={{ backgroundColor: value }} onClick={() => { setColor(value); updateSelected({ color: value }) }} />)}</div></label><small>按 Delete 可刪除目前標註。</small></section>}</aside>
+        <aside className="annotation-layers"><header><strong>{t('標註清單')}</strong><span>{annotations.length}</span></header><div className="annotation-layer-list">{annotations.map((item, index) => <button key={item.id} className={selectedId === item.id ? 'active' : ''} onClick={() => { setSelectedId(item.id); setTool('select') }}><i style={{ background: item.type === 'blur' ? '#94a3b8' : item.color }} /><span><strong>{annotationLabel(item)}</strong><small>{t('標註 {n}', { n: index + 1 })}</small></span></button>)}{!annotations.length && <div className="annotation-empty"><ArrowUpRight size={22} /><strong>{t('尚無標註')}</strong><span>{t('從左側選擇工具開始。')}</span></div>}</div>{selected && <section className="annotation-properties"><header><strong>{t('編輯標註')}</strong><button title={t('刪除標註')} onClick={() => { setAnnotations((items) => items.filter((item) => item.id !== selected.id)); setSelectedId(null) }}><Trash2 size={14} /></button></header><label>{t('類型')}<input readOnly value={TYPE_LABELS[selected.type]} /></label>{selected.type === 'text' && <label>{t('文字')}<textarea autoFocus rows={4} maxLength={300} value={selected.text ?? ''} onChange={(event) => updateSelected({ text: event.target.value })} /></label>}{selected.type === 'number' && <label>{t('編號')}<input type="number" min={1} max={999} value={selected.number ?? 1} onChange={(event) => updateSelected({ number: Math.max(1, Math.min(999, Number(event.target.value) || 1)) })} /></label>}<label>{t('顏色')}<div className="property-colors">{COLORS.map((value) => <button key={value} aria-label={t('套用顏色 {value}', { value })} className={selected.color === value ? 'active' : ''} style={{ backgroundColor: value }} onClick={() => { setColor(value); updateSelected({ color: value }) }} />)}</div></label><small>{t('按 Delete 可刪除目前標註。')}</small></section>}</aside>
       </div>
     </section>
   </div>

@@ -1,10 +1,11 @@
+import { t } from './i18n'
 export const INTERFACE_FONT_SCALE_STORAGE_KEY = 'arcnote-interface-font-scale-v1'
 
 export const INTERFACE_FONT_SCALE_OPTIONS = [
-  { id: 'standard', label: '標準', percent: 100, description: '接近原本的介面大小' },
-  { id: 'comfortable', label: '舒適', percent: 115, description: '日常使用建議' },
-  { id: 'large', label: '大字', percent: 130, description: '更容易閱讀' },
-  { id: 'extra-large', label: '特大', percent: 145, description: '適合遠距與老花眼' },
+  { id: 'standard', label: t('標準'), percent: 100, description: t('接近原本的介面大小') },
+  { id: 'comfortable', label: t('舒適'), percent: 115, description: t('日常使用建議') },
+  { id: 'large', label: t('大字'), percent: 130, description: t('更容易閱讀') },
+  { id: 'extra-large', label: t('特大'), percent: 145, description: t('適合遠距與老花眼') },
 ] as const
 
 export type InterfaceFontScale = typeof INTERFACE_FONT_SCALE_OPTIONS[number]['id']

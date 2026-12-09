@@ -1,6 +1,6 @@
 # 敘事工坊 Story Planner
 
-[English](README.md) · **繁體中文**
+[English](README.md) · [日本語](README.ja.md) · **繁體中文**
 
 [![CI](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml/badge.svg)](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml)
 
@@ -9,6 +9,8 @@ Local-first 的遊戲劇情路線圖、正文與開發腳本編輯器。它把�
 第一版以 React + TypeScript、React Flow、FastAPI 與 SQLite 實作，內含「幽町奇譚」恐怖探索示範專案。應用程式預設只在本機執行，不需要登入或雲端服務即可工作。
 
 ## 功能總覽
+
+- 多語系介面：繁體中文、English、日本語，首次開啟依系統語言自動選擇，可在「設定 → Language」隨時切換；章節大綱匯入也看得懂英文與日文欄位（`Characters`／`登場人物`、`Time`／`時間`、`Location`／`場所`、`Enemies`／`敵`）
 
 - 可視化劇情路線圖：拖曳、縮放、框選、聚焦、鎖定、連線、複製與刪除，並可依角色或指定節點的前後可達範圍聚焦
 - 九種節點：普通劇情、玩家選項、條件判定、戰鬥／關卡、小遊戲／互動、過場演出、流程匯合、結局、設計備註

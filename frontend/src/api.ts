@@ -1,6 +1,7 @@
 import { seedGraph, seedScripts } from './data/seed'
 import { clearDocumentRecoveryDraft, clearProjectRecoveryDrafts, clearScriptRecoveryDraft, getProjectRecoveryDrafts } from './recoveryDrafts'
 import type { AssetRecord, BackupSettings, Chapter, Character, FigmaPublishResult, GoogleSheetsPublishResult, GoogleSheetsStatus, ImageAnnotation, ImageAnnotationDocument, Location, AgentEvent, McpMode, McpSettings, MermaidImportPlan, MermaidImportResult, StoryImportFormat, NodeAttachment, NodeDocument, NodeRevisionDetail, NodeRevisionReason, NodeRevisionSummary, ProjectBackup, ProjectGraph, ProjectRevisionPage, ProjectSummary, ProjectTemplate, RecoveryStatus, ScriptBlock, SearchResult, StoryEdgeData, StoryNodeData, ValidationIssue, Variable, VariableEffect } from './types'
+import { t } from './i18n'
 
 let activeProjectId = localStorage.getItem('story-planner-active-project') || 'project-yumachi'
 
@@ -139,7 +140,7 @@ export async function validateProject(): Promise<ValidationIssue[]> {
   try {
     return await request<ValidationIssue[]>(`/api/projects/${activeProjectId}/validate`, { method: 'POST' })
   } catch {
-    return [{ code: 'offline', severity: 'info', message: 'API 未啟動，目前使用瀏覽器本機資料。' }]
+    return [{ code: 'offline', severity: 'info', message: t('API 未啟動，目前使用瀏覽器本機資料。') }]
   }
 }
 
@@ -153,7 +154,7 @@ export async function searchProject(query: string): Promise<SearchResult[]> {
     const graph = await fetchGraph()
     const needle = value.toLowerCase()
     return graph.nodes.filter((node) => `${node.readable_id} ${node.title} ${node.summary} ${node.location} ${node.characters}`.toLowerCase().includes(needle)).map((node) => ({
-      id: `node:${node.id}`, kind: 'node' as const, node_id: node.id, title: `${node.readable_id}　${node.title}`, subtitle: '節點資料', excerpt: node.summary,
+      id: `node:${node.id}`, kind: 'node' as const, node_id: node.id, title: `${node.readable_id}　${node.title}`, subtitle: t('節點資料'), excerpt: node.summary,
     }))
   }
 }
@@ -164,8 +165,8 @@ export async function fetchDocument(nodeId: string): Promise<NodeDocument> {
   } catch {
     return {
       node_id: nodeId,
-      plain_text: nodeId === 'node-sc002' ? '主角推開房門。行李箱已經放在床邊。\n\n主角：「我的行李怎麼會在這裡？」\n\n房東：「你昨天不是已經送過來了嗎？」' : '在這裡撰寫完整劇情正文……',
-      tiptap_json: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: nodeId === 'node-sc002' ? '主角推開房門。行李箱已經放在床邊。' : '在這裡撰寫完整劇情正文……' }] }] },
+      plain_text: nodeId === 'node-sc002' ? t('主角推開房門。行李箱已經放在床邊。\n\n主角：「我的行李怎麼會在這裡？」\n\n房東：「你昨天不是已經送過來了嗎？」') : t('在這裡撰寫完整劇情正文……'),
+      tiptap_json: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: nodeId === 'node-sc002' ? t('主角推開房門。行李箱已經放在床邊。') : t('在這裡撰寫完整劇情正文……') }] }] },
     }
   }
 }
@@ -229,7 +230,7 @@ export async function uploadAttachment(nodeId: string, file: File): Promise<Node
   const form = new FormData()
   form.append('file', file)
   const response = await fetch(`/api/nodes/${nodeId}/attachments`, { method: 'POST', body: form })
-  if (!response.ok) throw new Error('附件上傳失敗')
+  if (!response.ok) throw new Error(t('附件上傳失敗'))
   return response.json() as Promise<NodeAttachment>
 }
 
@@ -247,7 +248,7 @@ export async function importAsset(file: File, entityId: string, usageRole: 'cove
   form.append('entity_id', entityId)
   form.append('usage_role', usageRole)
   const response = await fetch(`/api/projects/${activeProjectId}/assets/import`, { method: 'POST', body: form })
-  if (!response.ok) throw new Error('圖片匯入失敗')
+  if (!response.ok) throw new Error(t('圖片匯入失敗'))
   return response.json() as Promise<{ id: string; name: string; url: string; duplicate: boolean }>
 }
 
@@ -259,7 +260,7 @@ export async function replaceAsset(id: string, file: File): Promise<{ url: strin
   const form = new FormData()
   form.append('file', file)
   const response = await fetch(`/api/assets/${id}/replace`, { method: 'POST', body: form })
-  if (!response.ok) throw new Error('素材替換失敗')
+  if (!response.ok) throw new Error(t('素材替換失敗'))
   return response.json() as Promise<{ url: string; updated_usages: number }>
 }
 
@@ -324,7 +325,7 @@ export async function dismissRecoveryNotice(): Promise<void> {
 }
 
 export async function applyRecoveryDrafts(projectId: string): Promise<{ documents: number; scripts: number }> {
-  if (projectId !== activeProjectId) throw new Error('請先開啟草稿所屬專案。')
+  if (projectId !== activeProjectId) throw new Error(t('請先開啟草稿所屬專案。'))
   const drafts = getProjectRecoveryDrafts(projectId)
   const documents = Object.values(drafts.documents)
   const scripts = Object.values(drafts.scripts)
@@ -395,7 +396,7 @@ export async function uploadGoogleOAuthClient(file: File): Promise<void> {
   const response = await fetch('/api/google-sheets/oauth-client', { method: 'POST', body: data })
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { detail?: string }
-    throw new Error(body.detail || '無法匯入 Google OAuth 設定。')
+    throw new Error(body.detail || t('無法匯入 Google OAuth 設定。'))
   }
 }
 

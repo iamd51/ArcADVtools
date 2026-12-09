@@ -1,6 +1,7 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { Circle, Clapperboard, Diamond, Flag, Gamepad2, GitBranch, GitMerge, Link2, StickyNote, Swords } from 'lucide-react'
 import type { StoryNodeViewData } from '../types'
+import { t } from '../i18n'
 
 type StoryFlowNode = Node<StoryNodeViewData>
 
@@ -37,7 +38,7 @@ export function SceneNode({ data, selected }: NodeProps<StoryFlowNode>) {
       <NodeHeader data={data} />
       {data.cover_url && <img className="node-cover" src={canvasCoverUrl(data.cover_url)} alt="" loading="lazy" decoding="async" />}
       <p>{data.summary}</p>
-      <div className="node-footer"><span>{data.status === 'final' ? '已定稿' : data.status === 'review' ? '待確認' : '進行中'}</span><Link2 size={13} /></div>
+      <div className="node-footer"><span>{data.status === 'final' ? t('已定稿') : data.status === 'review' ? t('待確認') : t('進行中')}</span><Link2 size={13} /></div>
       <Handle type="source" position={Position.Right} />
     </div>
   )
@@ -60,7 +61,7 @@ export function ConditionNode({ data, selected }: NodeProps<StoryFlowNode>) {
     <div className={`story-node compact-node density-${data.view_density ?? 'rich'} ${selected ? 'is-selected' : ''}`}>
       <Handle type="target" position={Position.Left} />
       <div className="node-header"><Diamond size={14} /><strong>{data.readable_id}</strong><span>{data.title}</span></div>
-      <p>條件：{data.condition_expression || '尚未設定'}</p>
+      <p>{t('條件：')}{data.condition_expression || t('尚未設定')}</p>
       <Handle type="source" position={Position.Right} />
     </div>
   )
@@ -80,7 +81,7 @@ export function NoteNode({ data, selected }: NodeProps<StoryFlowNode>) {
   return (
     <div className={`story-node note-node density-${data.view_density ?? 'rich'} ${selected ? 'is-selected' : ''}`}>
       <div className="node-header"><StickyNote size={14} /><strong>{data.readable_id}</strong><span>{data.title}</span></div>
-      <p>{data.summary || data.developer_notes || '尚未填寫備註'}</p>
+      <p>{data.summary || data.developer_notes || t('尚未填寫備註')}</p>
     </div>
   )
 }

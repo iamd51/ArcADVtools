@@ -305,6 +305,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .font-scale-options > button:hover { border-color: #9cbce3; background: #f5f9ff; }
 .font-scale-options > button.active { border-color: #2b78d5; background: #edf5ff; box-shadow: inset 0 0 0 1px rgba(43,120,213,.12); }
 .font-scale-options > button > span { display: flex; align-items: baseline; gap: 5px; padding-right: 13px; }
+.language-options { grid-template-columns: repeat(3, 1fr); }
+.language-options > button { min-height: 40px; align-content: center; }
 .font-scale-options strong { color: #2f3d50; font-size: .6875rem; }
 .font-scale-options small { color: #1768cc; font-size: .5625rem; font-weight: 750; }
 .font-scale-options em { color: #7b8797; font-size: .53125rem; font-style: normal; line-height: 1.35; }

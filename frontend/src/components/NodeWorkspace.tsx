@@ -3,12 +3,13 @@ import { getStoryNodeType } from '../nodeTypes'
 import { useStoryStore } from '../store'
 import { BottomEditor } from './BottomEditor'
 import { Inspector } from './Inspector'
+import { t } from '../i18n'
 
 const statusLabels: Record<string, string> = {
-  draft: '草稿',
-  in_progress: '進行中',
-  review: '待確認',
-  final: '已定稿',
+  draft: t('草稿'),
+  in_progress: t('進行中'),
+  review: t('待確認'),
+  final: t('已定稿'),
 }
 
 export function NodeWorkspace() {
@@ -18,14 +19,14 @@ export function NodeWorkspace() {
   const closeNodePage = useStoryStore((state) => state.closeNodePage)
   const forceSave = useStoryStore((state) => state.forceSave)
   const nodePageReturnView = useStoryStore((state) => state.nodePageReturnView)
-  const backLabel = nodePageReturnView === 'revisions' ? '返回版本中心' : '返回路線圖'
+  const backLabel = nodePageReturnView === 'revisions' ? t('返回版本中心') : t('返回路線圖')
   const node = graph?.nodes.find((item) => item.id === selectedNodeId)
 
   if (!graph || !node) {
     return (
       <main className="node-workspace node-workspace-empty">
         <button type="button" onClick={closeNodePage}><ArrowLeft size={16} />{backLabel}</button>
-        <strong>找不到目前節點</strong>
+        <strong>{t('找不到目前節點')}</strong>
       </main>
     )
   }
@@ -48,19 +49,19 @@ export function NodeWorkspace() {
   }
 
   return (
-    <main className="node-workspace" aria-label={node.readable_id + ' ' + node.title + ' 完整編輯頁面'}>
+    <main className="node-workspace" aria-label={node.readable_id + ' ' + node.title + t(' 完整編輯頁面')}>
       <header className="node-workspace-header">
         <button className="node-page-back" type="button" onClick={closeNodePage} title={`${backLabel}（Esc）`}><ArrowLeft size={16} />{backLabel}</button>
         <div className="node-page-identity">
           <span style={{ color: nodeType.color }}>{node.readable_id} · {nodeType.label}</span>
           <strong>{node.title}</strong>
-          <small>{chapter?.title ?? '未分類章節'}</small>
+          <small>{chapter?.title ?? t('未分類章節')}</small>
         </div>
         <span className={'node-page-status status-' + node.status}>{statusLabels[node.status] ?? node.status}</span>
-        <nav className="node-page-navigation" aria-label="切換節點">
-          <button type="button" disabled={!previousNode} onClick={() => previousNode && void navigateToNode(previousNode.id)} title={previousNode ? previousNode.readable_id + ' ' + previousNode.title : '已是第一個節點'}><ChevronLeft size={15} />上一個</button>
+        <nav className="node-page-navigation" aria-label={t('切換節點')}>
+          <button type="button" disabled={!previousNode} onClick={() => previousNode && void navigateToNode(previousNode.id)} title={previousNode ? previousNode.readable_id + ' ' + previousNode.title : t('已是第一個節點')}><ChevronLeft size={15} />{t('上一個')}</button>
           <span>{nodeIndex + 1} / {orderedNodes.length}</span>
-          <button type="button" disabled={!nextNode} onClick={() => nextNode && void navigateToNode(nextNode.id)} title={nextNode ? nextNode.readable_id + ' ' + nextNode.title : '已是最後一個節點'}>下一個<ChevronRight size={15} /></button>
+          <button type="button" disabled={!nextNode} onClick={() => nextNode && void navigateToNode(nextNode.id)} title={nextNode ? nextNode.readable_id + ' ' + nextNode.title : t('已是最後一個節點')}>{t('下一個')}<ChevronRight size={15} /></button>
         </nav>
       </header>
       <div className="node-workspace-body">

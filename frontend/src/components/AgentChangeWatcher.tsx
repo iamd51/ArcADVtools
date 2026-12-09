@@ -3,6 +3,7 @@ import { Bot, LoaderCircle, Undo2, X } from 'lucide-react'
 import { fetchAgentEvents, restoreProjectBackup } from '../api'
 import { useStoryStore } from '../store'
 import type { AgentEvent } from '../types'
+import { t } from '../i18n'
 
 const POLL_MS = 2500
 
@@ -57,7 +58,7 @@ export function AgentChangeWatcher() {
 
   const undo = async () => {
     if (!projectId || !notice.backup_id || undoing) return
-    if (!window.confirm('要復原 AI 代理這次的變更嗎？\n\n專案會還原到 AI 代理寫入前的備份；目前內容也會先保留一份「復原前保護」備份。')) return
+    if (!window.confirm(t('要復原 AI 代理這次的變更嗎？\n\n專案會還原到 AI 代理寫入前的備份；目前內容也會先保留一份「復原前保護」備份。'))) return
     setUndoing(true)
     try {
       busy.current = true
@@ -66,7 +67,7 @@ export function AgentChangeWatcher() {
       await load()
       setNotice(null)
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : '復原失敗，專案沒有變更。')
+      setMessage(reason instanceof Error ? reason.message : t('復原失敗，專案沒有變更。'))
     } finally {
       busy.current = false
       setUndoing(false)
@@ -75,8 +76,8 @@ export function AgentChangeWatcher() {
 
   return <div className="agent-change-toast" role="status" aria-live="polite">
     <span className="agent-change-icon"><Bot size={16} /></span>
-    <div><strong>{notice.summary}</strong><small>{message || '已顯示在路線圖上；不滿意可以一鍵復原。'}</small></div>
-    {notice.backup_id && <button type="button" className="agent-change-undo" disabled={undoing} onClick={() => void undo()}>{undoing ? <LoaderCircle className="spin" size={13} /> : <Undo2 size={13} />}復原</button>}
-    <button type="button" className="agent-change-close" aria-label="關閉通知" onClick={() => setNotice(null)}><X size={14} /></button>
+    <div><strong>{notice.summary}</strong><small>{message || t('已顯示在路線圖上；不滿意可以一鍵復原。')}</small></div>
+    {notice.backup_id && <button type="button" className="agent-change-undo" disabled={undoing} onClick={() => void undo()}>{undoing ? <LoaderCircle className="spin" size={13} /> : <Undo2 size={13} />}{t('復原')}</button>}
+    <button type="button" className="agent-change-close" aria-label={t('關閉通知')} onClick={() => setNotice(null)}><X size={14} /></button>
   </div>
 }
