@@ -5,6 +5,20 @@ import { describeVariables, formatValue, isRouteEnd, type PlaythroughChoice, typ
 import type { StoryNodeData } from '../types'
 import { t } from '../i18n'
 
+// The shared play engine (also used by MCP and the offline export) words its reasons in Chinese; translate them for display.
+function playReason(reason: string) {
+  const match = reason.match(/^([\s\S]*?)(?:（目前 ([\s\S]*)）)?$/)
+  const base = match?.[1] ?? reason
+  const current = match?.[2]
+  let text = base
+  let found = base.match(/^節點條件「([\s\S]*)」(成立|不成立)$/)
+  if (found) text = found[2] === '成立' ? t('節點條件「{expr}」成立', { expr: found[1] }) : t('節點條件「{expr}」不成立', { expr: found[1] })
+  else if ((found = base.match(/^條件「([\s\S]*)」不成立$/))) text = t('條件「{expr}」不成立', { expr: found[1] })
+  else if ((found = base.match(/^無法判斷節點條件：([\s\S]*)$/))) text = t('無法判斷節點條件：{error}', { error: found[1] })
+  else if ((found = base.match(/^無法判斷條件：([\s\S]*)$/))) text = t('無法判斷條件：{error}', { error: found[1] })
+  return current ? t('{reason}（目前 {current}）', { reason: text, current }) : text
+}
+
 interface Props {
   model: PlaythroughModel
   session: PlaythroughSession
@@ -83,7 +97,7 @@ export function PlaythroughPanel({ model, session, choices, nodes, startNodeId, 
           <span>
             <strong>{choice.label}</strong>
             {target && choice.label !== `${target.readable_id} ${target.title}` && <small>→ {target.readable_id} {target.title}</small>}
-            {choice.reason && <em>{choice.available ? '' : <CircleSlash size={11} />}{choice.reason}</em>}
+            {choice.reason && <em>{choice.available ? '' : <CircleSlash size={11} />}{playReason(choice.reason)}</em>}
           </span>
         </button>
       })}

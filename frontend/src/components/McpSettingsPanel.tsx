@@ -5,7 +5,7 @@ import type { McpMode, McpSettings } from '../types'
 import { t } from '../i18n'
 
 const MODE_OPTIONS: { value: McpMode; label: string; description: string }[] = [
-  { value: 'off', label: t('關閉'), description: t('AI 代理無法讀取或修改專案') },
+  { value: 'off', label: t('關閉@mode'), description: t('AI 代理無法讀取或修改專案') },
   { value: 'read', label: t('只能查詢'), description: t('可讀取路線圖、節點、搜尋與流程檢查') },
   { value: 'write', label: t('可以修改'), description: t('另可預覽並匯入新的章節（寫入前自動備份）') },
 ]

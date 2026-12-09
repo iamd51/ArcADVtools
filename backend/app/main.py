@@ -778,7 +778,7 @@ def graph_data(session: Session, project_id: str | None = None) -> dict[str, Any
         if node.location_id:
             location_usage_map.setdefault(node.location_id, []).append(node.id)
     return {
-        "project": {"id": project.id, "name": project.name, "description": project.description, "updated_at": project.updated_at},
+        "project": {"id": project.id, "name": project.name, "description": project.description, "language": project.language, "updated_at": project.updated_at},
         "chapters": [row_dict(item, CHAPTER_FIELDS) for item in chapters],
         "nodes": [node_payload(session, item, node_character_map.get(item.id, [])) for item in nodes],
         "edges": [row_dict(item, EDGE_FIELDS) for item in edges],
