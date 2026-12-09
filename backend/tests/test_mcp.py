@@ -35,7 +35,7 @@ def mode():
 def test_protocol_handshake_and_local_only_access(mode):
     initialize = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "pytest", "version": "1"}}).json()["result"]
     assert initialize["protocolVersion"] == "2025-06-18"
-    assert initialize["serverInfo"]["name"] == "arcnote"
+    assert initialize["serverInfo"]["name"] == "arcadvtools"
     assert set(initialize["capabilities"]) >= {"tools", "prompts", "resources"}
     assert rpc("initialize", {"protocolVersion": "1999-01-01"}).json()["result"]["protocolVersion"] == "2025-11-25"
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
@@ -50,7 +50,7 @@ def test_protocol_handshake_and_local_only_access(mode):
     assert rpc("ping", headers={"Host": "evil.example"}).status_code == 403
     assert rpc("ping", headers={"Origin": "http://localhost:5173"}).status_code == 200
 
-    guide = rpc("resources/read", {"uri": "arcnote://guide"}).json()["result"]["contents"][0]["text"]
+    guide = rpc("resources/read", {"uri": "arcadvtools://guide"}).json()["result"]["contents"][0]["text"]
     assert "條件語法" in guide
     prompt = rpc("prompts/get", {"name": "build_route_from_outline", "arguments": {"outline": "第一章"}}).json()["result"]
     assert "preview_import" in prompt["messages"][0]["content"]["text"] and "第一章" in prompt["messages"][0]["content"]["text"]

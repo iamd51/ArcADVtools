@@ -1,4 +1,4 @@
-# ArcNote · 敘事工坊
+# ArcADVtools · 敘事工坊
 
 **English** · [日本語](README.ja.md) · [繁體中文](README.zh-TW.md)
 
@@ -7,16 +7,16 @@
 
 **A local-first story route planner for branching games (ADV / visual novels / RPGs) — and an MCP server that lets AI agents like Grok Build turn a written outline into a playable, verified route map.**
 
-Writers plan stories in documents; programmers need a node graph with flags and conditions; vendors want to click through a branch to check it. ArcNote keeps all of that in one portable project: chapters, branches, prose, dev scripts, characters, locations, flags and assets.
+Writers plan stories in documents; programmers need a node graph with flags and conditions; vendors want to click through a branch to check it. ArcADVtools keeps all of that in one portable project: chapters, branches, prose, dev scripts, characters, locations, flags and assets.
 
 ![Route map editor](docs/screenshots/route-map.png)
 
-> **English, Japanese and Traditional Chinese interface.** ArcNote follows your system language on first launch; switch any time under **Settings → Language**. Your project content is never auto-translated. The in-depth design docs under `docs/` are in Chinese.
+> **English, Japanese and Traditional Chinese interface.** ArcADVtools follows your system language on first launch; switch any time under **Settings → Language**. Your project content is never auto-translated. The in-depth design docs under `docs/` are in Chinese.
 
 ## What it does
 
 - **Visual route map** — nine node types (scene, player choice, condition, battle, mini-game, cutscene, junction, ending, design note), conditional edges, flag effects on enter/exit, route focus filters and flow validation (dead ends, unreachable endings, cycles, undefined flags).
-- **Outline → route map** — paste a chapter outline (`## Chapter` / `### Section`, with `**Characters:**`, `**Time:**`, `**Location:**`, `**Enemies:**` fields in English, Japanese or Chinese), Mermaid flowcharts, or a whole Notion page. ArcNote previews the chapters, nodes, cast and battles it will create, then builds and auto-lays them out (ELK layered layout).
+- **Outline → route map** — paste a chapter outline (`## Chapter` / `### Section`, with `**Characters:**`, `**Time:**`, `**Location:**`, `**Enemies:**` fields in English, Japanese or Chinese), Mermaid flowcharts, or a whole Notion page. ArcADVtools previews the chapters, nodes, cast and battles it will create, then builds and auto-lays them out (ELK layered layout).
 - **Play mode** — walk a route on the same canvas: the camera follows the current node, available choices glow, flags and conditions are evaluated for real, and blocked choices explain why. The exported **offline HTML** has the same play mode, so a vendor can open one file and check a branch without installing anything.
 - **AI agents over MCP** — a built-in [Model Context Protocol](https://modelcontextprotocol.io) server lets Grok Build, Codex, Claude and other agents read the project, import outlines, edit existing routes and **verify every branch with the play engine**. Every write is previewed first, backed up, and appears live in the editor with one-click undo.
 - **Production tooling** — rich-text prose and structured dev scripts, node revision history, automatic backups and safe recovery, non-destructive image annotations, exports to HTML / PDF / XLSX, one-way Google Sheets publishing and a Figma receiver plugin.
@@ -39,16 +39,16 @@ UI strings live in [`frontend/src/locales/`](frontend/src/locales) (`en.ts`, `ja
 
 ## Build with Grok
 
-Grok Build supports MCP natively. With ArcNote running and **Settings → AI agent connection (MCP)** set to *read* or *write*:
+Grok Build supports MCP natively. With ArcADVtools running and **Settings → AI agent connection (MCP)** set to *read* or *write*:
 
 ```bash
-grok mcp add --transport http arcnote http://127.0.0.1:47653/mcp
+grok mcp add --transport http arcadvtools http://127.0.0.1:47653/mcp
 grok mcp list   # or /mcps inside a Grok Build session
 ```
 
 Then ask Grok things like:
 
-- *"Read `outline.md`, turn it into an ArcNote route map, preview it, and import it after I confirm."*
+- *"Read `outline.md`, turn it into an ArcADVtools route map, preview it, and import it after I confirm."*
 - *"Run explore_routes on the current project and tell me which endings are unreachable and which choices can never be picked."*
 - *"After SC010, add a choice: follow the stranger or stay; set the `followed` flag and make ED02 require it. Preview first."*
 

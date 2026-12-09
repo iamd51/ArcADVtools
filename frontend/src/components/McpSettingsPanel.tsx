@@ -20,7 +20,7 @@ function buildSnippets(settings: McpSettings): { id: SnippetId; label: string; h
   const env = Object.keys(settings.stdio_env).length ? settings.stdio_env : undefined
   const commandEntry = { command: settings.stdio_command, args: settings.stdio_args, ...(settings.stdio_cwd ? { cwd: settings.stdio_cwd } : {}), ...(env ? { env } : {}) }
   const codexCommand = [
-    '[mcp_servers.arcnote]',
+    '[mcp_servers.arcadvtools]',
     `command = ${tomlString(settings.stdio_command)}`,
     ...(settings.stdio_args.length ? [`args = [${settings.stdio_args.map(tomlString).join(', ')}]`] : []),
     ...(settings.stdio_cwd ? [`cwd = ${tomlString(settings.stdio_cwd)}`] : []),
@@ -28,11 +28,11 @@ function buildSnippets(settings: McpSettings): { id: SnippetId; label: string; h
   ].join('\n')
   return [
     { id: 'url', label: t('連線網址'), hint: t('支援 Streamable HTTP 的代理（多數新工具）直接填這個網址。'), text: settings.http_url },
-    { id: 'grok', label: 'Grok Build', hint: t('在終端機執行一次即可；也可以把下面的區段加到 ~/.grok/config.toml。之後在 Grok Build 輸入 /mcps 確認已連線。'), text: t('grok mcp add --transport http arcnote {http_url}\n\n# 或加到 ~/.grok/config.toml\n[mcp_servers.arcnote]\nurl = {v2}', { http_url: settings.http_url, v2: tomlString(settings.http_url) }) },
-    { id: 'codex', label: 'Codex', hint: t('加到 ~/.codex/config.toml。網址版較簡單；若你的 Codex 版本不支援網址，改用下面的指令版。'), text: t('[mcp_servers.arcnote]\nurl = {v1}\n\n# 指令啟動版\n# {v2}', { v1: tomlString(settings.http_url), v2: codexCommand.split('\n').join('\n# ') }) },
-    { id: 'claude-code', label: 'Claude Code', hint: t('在終端機執行一次即可。'), text: `claude mcp add --transport http arcnote ${settings.http_url}` },
-    { id: 'json-command', label: t('JSON（指令啟動）'), hint: t('Claude Desktop、WorkBuddy、Cherry Studio 等使用 mcpServers 設定的工具；需先開啟敘事工坊。'), text: JSON.stringify({ mcpServers: { arcnote: commandEntry } }, null, 2) },
-    { id: 'json-url', label: t('JSON（網址）'), hint: t('Cursor 等可用網址連線、使用 mcpServers 設定的工具。'), text: JSON.stringify({ mcpServers: { arcnote: { url: settings.http_url } } }, null, 2) },
+    { id: 'grok', label: 'Grok Build', hint: t('在終端機執行一次即可；也可以把下面的區段加到 ~/.grok/config.toml。之後在 Grok Build 輸入 /mcps 確認已連線。'), text: t('grok mcp add --transport http arcadvtools {http_url}\n\n# 或加到 ~/.grok/config.toml\n[mcp_servers.arcadvtools]\nurl = {v2}', { http_url: settings.http_url, v2: tomlString(settings.http_url) }) },
+    { id: 'codex', label: 'Codex', hint: t('加到 ~/.codex/config.toml。網址版較簡單；若你的 Codex 版本不支援網址，改用下面的指令版。'), text: t('[mcp_servers.arcadvtools]\nurl = {v1}\n\n# 指令啟動版\n# {v2}', { v1: tomlString(settings.http_url), v2: codexCommand.split('\n').join('\n# ') }) },
+    { id: 'claude-code', label: 'Claude Code', hint: t('在終端機執行一次即可。'), text: `claude mcp add --transport http arcadvtools ${settings.http_url}` },
+    { id: 'json-command', label: t('JSON（指令啟動）'), hint: t('Claude Desktop、WorkBuddy、Cherry Studio 等使用 mcpServers 設定的工具；需先開啟敘事工坊。'), text: JSON.stringify({ mcpServers: { arcadvtools: commandEntry } }, null, 2) },
+    { id: 'json-url', label: t('JSON（網址）'), hint: t('Cursor 等可用網址連線、使用 mcpServers 設定的工具。'), text: JSON.stringify({ mcpServers: { arcadvtools: { url: settings.http_url } } }, null, 2) },
   ]
 }
 

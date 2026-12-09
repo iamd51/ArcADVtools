@@ -20,7 +20,7 @@
 | 網址（Streamable HTTP） | `http://127.0.0.1:47653/mcp`（安裝版） | Grok Build、Codex、Claude Code、Cursor 與多數新工具 |
 | 指令啟動（stdio） | `ArcADVtools-mcp.exe`（與 `ArcADVtools.exe` 同資料夾） | Claude Desktop 等只能啟動本機指令的工具 |
 
-開發模式（`npm run dev`）的網址是 `http://127.0.0.1:8000/mcp`，指令是 `python -m backend.mcp_stdio`（工作目錄為專案根目錄，環境變數 `ARCNOTE_MCP_URL=http://127.0.0.1:8000/mcp`）。設定面板會直接顯示正確的值。
+開發模式（`npm run dev`）的網址是 `http://127.0.0.1:8000/mcp`，指令是 `python -m backend.mcp_stdio`（工作目錄為專案根目錄，環境變數 `ARCADVTOOLS_MCP_URL=http://127.0.0.1:8000/mcp`）。設定面板會直接顯示正確的值。
 
 指令啟動版只是轉接器：它把訊息轉給正在執行的敘事工坊，所以敘事工坊需要先開著；沒開時代理會看到「無法連線到敘事工坊」的提示。
 
@@ -29,13 +29,13 @@
 Grok Build（xAI 的程式代理，原生支援 MCP）：
 
 ```bash
-grok mcp add --transport http arcnote http://127.0.0.1:47653/mcp
+grok mcp add --transport http arcadvtools http://127.0.0.1:47653/mcp
 ```
 
 或加到 `~/.grok/config.toml`：
 
 ```toml
-[mcp_servers.arcnote]
+[mcp_servers.arcadvtools]
 url = 'http://127.0.0.1:47653/mcp'
 ```
 
@@ -44,14 +44,14 @@ url = 'http://127.0.0.1:47653/mcp'
 Codex（`~/.codex/config.toml`）：
 
 ```toml
-[mcp_servers.arcnote]
+[mcp_servers.arcadvtools]
 url = 'http://127.0.0.1:47653/mcp'
 ```
 
 Claude Code：
 
 ```bash
-claude mcp add --transport http arcnote http://127.0.0.1:47653/mcp
+claude mcp add --transport http arcadvtools http://127.0.0.1:47653/mcp
 ```
 
 Claude Desktop、WorkBuddy 等使用 `mcpServers` JSON 的工具（路徑請換成你的安裝位置，設定面板會自動填好）：
@@ -59,7 +59,7 @@ Claude Desktop、WorkBuddy 等使用 `mcpServers` JSON 的工具（路徑請換�
 ```json
 {
   "mcpServers": {
-    "arcnote": { "command": "C:\\Users\\你\\AppData\\Local\\Programs\\ArcADVtools\\ArcADVtools-mcp.exe", "args": [] }
+    "arcadvtools": { "command": "C:\\Users\\你\\AppData\\Local\\Programs\\ArcADVtools\\ArcADVtools-mcp.exe", "args": [] }
   }
 }
 ```
@@ -67,7 +67,7 @@ Claude Desktop、WorkBuddy 等使用 `mcpServers` JSON 的工具（路徑請換�
 可以用網址的 `mcpServers` 工具（例如 Cursor）：
 
 ```json
-{ "mcpServers": { "arcnote": { "url": "http://127.0.0.1:47653/mcp" } } }
+{ "mcpServers": { "arcadvtools": { "url": "http://127.0.0.1:47653/mcp" } } }
 ```
 
 各家工具的設定檔位置與欄位名稱可能不同；只要支援「Streamable HTTP 網址」或「本機指令（stdio）」其中一種即可連線。
@@ -88,7 +88,7 @@ Claude Desktop、WorkBuddy 等使用 `mcpServers` JSON 的工具（路徑請換�
 | `simulate_route` | 查詢 | 用試玩引擎走一條指定路線，回傳每一步、旗標變化與停下的原因 |
 | `explore_routes` | 查詢 | 自動走遍所有分支與旗標組合，回報到得了／到不了的結局、死路、從未走到的節點、永遠選不到的選項、無法判斷的條件，以及到指定節點的最短路線 |
 
-另外提供資源 `arcnote://guide`（寫法說明）與提示範本 `build_route_from_outline`（從大綱建立路線圖）。
+另外提供資源 `arcadvtools://guide`（寫法說明）與提示範本 `build_route_from_outline`（從大綱建立路線圖）。
 
 ### plan 格式
 

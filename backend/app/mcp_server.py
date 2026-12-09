@@ -22,7 +22,7 @@ MAX_PREVIEWS = 20
 NODE_TYPES = ["scene", "choice", "condition", "battle", "minigame", "cutscene", "junction", "ending", "note"]
 EDGE_TYPES = ["normal", "condition", "choice", "reference"]
 
-GUIDE = """# 敘事工坊（ArcNote）路線圖寫法
+GUIDE = """# 敘事工坊（ArcADVtools）路線圖寫法
 
 敘事工坊是遊戲劇情路線圖編輯器。一個專案有多個章節（chapter），章節裡有節點（node），節點之間以連線（edge）表示劇情流程。
 
@@ -63,9 +63,9 @@ GUIDE = """# 敘事工坊（ArcNote）路線圖寫法
 """
 
 SERVER_INSTRUCTIONS = (
-    "敘事工坊（ArcNote）遊戲劇情路線圖。先呼叫 get_project_overview；要從大綱建立路線圖時，把整份大綱整理成一份 plan，"
+    "敘事工坊（ArcADVtools）遊戲劇情路線圖。先呼叫 get_project_overview；要從大綱建立路線圖時，把整份大綱整理成一份 plan，"
     "用 preview_import 預覽、修正問題、取得使用者同意後再 commit_import。要修改既有節點與連線時，用 get_node／get_route 了解現況，"
-    "再以 preview_changes 預覽一批變更、經同意後 apply_changes。寫入後用 explore_routes／simulate_route 以試玩引擎驗證路線與旗標。每次寫入前都會自動備份，使用者可一鍵復原。完整寫法見資源 arcnote://guide。"
+    "再以 preview_changes 預覽一批變更、經同意後 apply_changes。寫入後用 explore_routes／simulate_route 以試玩引擎驗證路線與旗標。每次寫入前都會自動備份，使用者可一鍵復原。完整寫法見資源 arcadvtools://guide。"
 )
 
 
@@ -108,7 +108,7 @@ class McpServer:
             return {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}, "prompts": {"listChanged": False}, "resources": {"listChanged": False}},
-                "serverInfo": {"name": "arcnote", "title": "敘事工坊 ArcNote", "version": self.backend.APP_VERSION},
+                "serverInfo": {"name": "arcadvtools", "title": "敘事工坊 ArcADVtools", "version": self.backend.APP_VERSION},
                 "instructions": SERVER_INSTRUCTIONS if mode != "off" else "敘事工坊的 AI 代理連線目前已關閉，請使用者在敘事工坊「設定 → AI 代理連線」開啟。",
             }
         if method.startswith("notifications/"):
@@ -139,13 +139,13 @@ class McpServer:
                 text += "\n\n---\n大綱：\n" + outline
             return {"description": "從大綱建立路線圖", "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
         if method == "resources/list":
-            return {"resources": [{"uri": "arcnote://guide", "name": "guide", "title": "路線圖寫法說明", "mimeType": "text/markdown"}]}
+            return {"resources": [{"uri": "arcadvtools://guide", "name": "guide", "title": "路線圖寫法說明", "mimeType": "text/markdown"}]}
         if method == "resources/templates/list":
             return {"resourceTemplates": []}
         if method == "resources/read":
-            if params.get("uri") != "arcnote://guide":
+            if params.get("uri") != "arcadvtools://guide":
                 raise _RpcError(-32602, "Unknown resource")
-            return {"contents": [{"uri": "arcnote://guide", "mimeType": "text/markdown", "text": GUIDE}]}
+            return {"contents": [{"uri": "arcadvtools://guide", "mimeType": "text/markdown", "text": GUIDE}]}
         raise _RpcError(-32601, f"Method not found: {method}")
 
     @staticmethod
@@ -237,7 +237,7 @@ class McpServer:
                 "variables": [{"name": item["name"], "type": item["data_type"], "initial": item["initial_value"], "description": item.get("description", "")} for item in graph["variables"]],
                 "node_types": {key: self.backend.NODE_TYPE_LABELS[key] for key in NODE_TYPES},
                 "edge_types": self.backend.EDGE_TYPE_LABELS,
-                "guide": "完整寫法請讀資源 arcnote://guide，或參考 preview_import 的說明。",
+                "guide": "完整寫法請讀資源 arcadvtools://guide，或參考 preview_import 的說明。",
             }
 
         @tool("get_route", "讀取路線圖",

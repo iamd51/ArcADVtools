@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 
-TEST_DATA_ROOT = Path(tempfile.mkdtemp(prefix="arcnote-pytest-")).resolve()
+TEST_DATA_ROOT = Path(tempfile.mkdtemp(prefix="arcadvtools-pytest-")).resolve()
 os.environ["ARCADV_DATA_ROOT"] = str(TEST_DATA_ROOT)
 
 
@@ -16,7 +16,7 @@ def pytest_sessionfinish() -> None:
     from backend.app import main as main_module
 
     main_module.engine.dispose()
-    safe_target = TEST_DATA_ROOT.parent == Path(tempfile.gettempdir()).resolve() and TEST_DATA_ROOT.name.startswith("arcnote-pytest-")
+    safe_target = TEST_DATA_ROOT.parent == Path(tempfile.gettempdir()).resolve() and TEST_DATA_ROOT.name.startswith("arcadvtools-pytest-")
     if not safe_target:
         raise RuntimeError(f"Refusing to remove unexpected pytest data path: {TEST_DATA_ROOT}")
 

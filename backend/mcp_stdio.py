@@ -6,7 +6,7 @@ packaged ``ArcADVtools-mcp.exe`` stays tiny. The app itself stays the only proce
 
 Usage:  ArcADVtools-mcp.exe          (installed app, http://127.0.0.1:47653/mcp)
         python -m backend.mcp_stdio  (development, also tries http://127.0.0.1:8000/mcp)
-Set ARCNOTE_MCP_URL to point at a different address.
+Set ARCADVTOOLS_MCP_URL to point at a different address.
 """
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ def offline_reply(message: dict[str, Any]) -> dict[str, Any]:
         requested = str((message.get("params") or {}).get("protocolVersion") or "2025-06-18")
         return {"jsonrpc": "2.0", "id": message["id"], "result": {
             "protocolVersion": requested, "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "arcnote", "title": "敘事工坊 ArcNote（未連線）", "version": "bridge"},
+            "serverInfo": {"name": "arcadvtools", "title": "敘事工坊 ArcADVtools（未連線）", "version": "bridge"},
             "instructions": OFFLINE_MESSAGE,
         }}
     if method == "ping":
@@ -86,7 +86,7 @@ def offline_reply(message: dict[str, Any]) -> dict[str, Any]:
 
 
 def configured_urls() -> list[str]:
-    override = os.environ.get("ARCNOTE_MCP_URL", "").strip()
+    override = (os.environ.get("ARCADVTOOLS_MCP_URL") or os.environ.get("ARCNOTE_MCP_URL", "")).strip()
     return [override] if override else list(DEFAULT_URLS)
 
 

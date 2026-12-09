@@ -1,4 +1,4 @@
-// ArcNote playthrough engine.
+// ArcADVtools playthrough engine.
 // One dependency-free implementation shared by the desktop app (imported as an ES module) and the
 // offline HTML export (inlined by backend/app/main.py, which turns every `export function` into a member
 // of a `ArcPlaythrough` object). Keep this file free of imports; export only with `export function`.

@@ -3604,12 +3604,12 @@ def perform_project_backup_restore(project_id: str, backup_id: str) -> dict[str,
     safety_backup = None if safe_restore else build_project_backup(project_id, "pre_restore", force=True)
     current_path = PROJECT_DIR.resolve()
     parent = current_path.parent
-    staging = Path(tempfile.mkdtemp(prefix=".arcnote-restore-new-", dir=parent))
+    staging = Path(tempfile.mkdtemp(prefix=".arcadvtools-restore-new-", dir=parent))
     if safe_restore:
         stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
         rollback = parent / f"{current_path.name}.corrupt-{stamp}-{uuid.uuid4().hex[:6]}"
     else:
-        rollback = parent / f".arcnote-restore-old-{uuid.uuid4().hex}"
+        rollback = parent / f".arcadvtools-restore-old-{uuid.uuid4().hex}"
     try:
         extract_validated_backup(archive_path, staging, project_id)
 
@@ -3622,7 +3622,7 @@ def perform_project_backup_restore(project_id: str, backup_id: str) -> dict[str,
         except Exception as restore_error:
             failed_restore = None
             if current_path.exists():
-                failed_restore = parent / f".arcnote-restore-failed-{uuid.uuid4().hex}"
+                failed_restore = parent / f".arcadvtools-restore-failed-{uuid.uuid4().hex}"
                 os.replace(current_path, failed_restore)
             if rollback.exists():
                 os.replace(rollback, current_path)
@@ -3760,12 +3760,14 @@ def spreadsheet_publish_tables(session: Session, project_id: str) -> tuple[dict[
         {"title": "04_變數與旗標", "values": variables},
         {"title": "05_素材需求", "values": assets},
         {"title": "06_修改資訊", "values": revisions},
-        {"title": "07_ArcNote資料", "values": metadata, "hidden": True},
+        {"title": GOOGLE_METADATA_SHEET, "values": metadata, "hidden": True},
     ]
     return data, tables
 
 
 GOOGLE_MANUAL_SHEET = "99_人工備註"
+GOOGLE_METADATA_SHEET = "07_ArcADVtools資料"
+LEGACY_GOOGLE_METADATA_SHEET = "07_ArcNote資料"
 
 
 def google_sheets_http_error(exc: GoogleSheetsError) -> HTTPException:
@@ -3859,7 +3861,7 @@ def start_google_oauth(request: Request) -> dict[str, str]:
 
 
 def google_oauth_callback_page(ok: bool, message: str) -> HTMLResponse:
-    event = json.dumps({"type": "arcnote-google-oauth", "ok": ok, "message": message}, ensure_ascii=False)
+    event = json.dumps({"type": "arcadvtools-google-oauth", "ok": ok, "message": message}, ensure_ascii=False)
     title = "Google Sheets 已連結" if ok else "Google Sheets 連結失敗"
     tone = "#198754" if ok else "#c2414b"
     body = f"""<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>{html.escape(title)}</title>
@@ -3876,9 +3878,9 @@ def finish_google_oauth(state: str = "", code: str = "", error: str = "") -> HTM
     with GOOGLE_OAUTH_LOCK:
         pending = GOOGLE_OAUTH_STATES.pop(state, None)
     if error:
-        return google_oauth_callback_page(False, "Google 未授權 ArcNote 存取試算表。")
+        return google_oauth_callback_page(False, "Google 未授權 ArcADVtools 存取試算表。")
     if not pending or pending["expires_at"] <= datetime.now(timezone.utc):
-        return google_oauth_callback_page(False, "授權要求已過期，請回到 ArcNote 重新連結。")
+        return google_oauth_callback_page(False, "授權要求已過期，請回到 ArcADVtools 重新連結。")
     if not code:
         return google_oauth_callback_page(False, "Google 沒有回傳授權碼。")
     try:
@@ -3887,7 +3889,7 @@ def finish_google_oauth(state: str = "", code: str = "", error: str = "") -> HTM
         save_google_token(GOOGLE_OAUTH_TOKEN_FILE, token)
     except GoogleSheetsError as exc:
         return google_oauth_callback_page(False, exc.message)
-    return google_oauth_callback_page(True, "帳戶已連結，可以回到 ArcNote 發佈。")
+    return google_oauth_callback_page(True, "帳戶已連結，可以回到 ArcADVtools 發佈。")
 
 
 @app.delete("/api/google-sheets/connection")
@@ -3964,7 +3966,7 @@ def publish_to_google_sheets(project_id: str, payload: dict[str, Any]) -> dict[s
             ]
             sheet_specs.append({"properties": {"title": GOOGLE_MANUAL_SHEET}})
             created_sheet = sheets_api_request("POST", "/spreadsheets", access_token, payload={
-                "properties": {"title": f"{data['project']['name']}｜ArcNote 開發資料"},
+                "properties": {"title": f"{data['project']['name']}｜ArcADVtools 開發資料"},
                 "sheets": sheet_specs,
             })
             spreadsheet_id = normalize_spreadsheet_id(str(created_sheet.get("spreadsheetId", "")))
@@ -3974,6 +3976,13 @@ def publish_to_google_sheets(project_id: str, payload: dict[str, Any]) -> dict[s
 
         metadata = sheets_api_request("GET", f"/spreadsheets/{spreadsheet_id}", access_token, params={"fields": "spreadsheetId,spreadsheetUrl,properties.title,sheets.properties"})
         properties = google_sheet_properties(metadata)
+        legacy = properties.get(LEGACY_GOOGLE_METADATA_SHEET)
+        if legacy is not None and GOOGLE_METADATA_SHEET not in properties:
+            # Spreadsheets published before the rename keep their metadata sheet under the new name.
+            sheets_api_request("POST", f"/spreadsheets/{spreadsheet_id}:batchUpdate", access_token, payload={
+                "requests": [{"updateSheetProperties": {"properties": {"sheetId": legacy.get("sheetId"), "title": GOOGLE_METADATA_SHEET}, "fields": "title"}}]
+            })
+            properties[GOOGLE_METADATA_SHEET] = {**properties.pop(LEGACY_GOOGLE_METADATA_SHEET), "title": GOOGLE_METADATA_SHEET}
         missing = [table["title"] for table in tables if table["title"] not in properties]
         manual_missing = GOOGLE_MANUAL_SHEET not in properties
         manual_needs_initial_values = created or manual_missing
@@ -3981,7 +3990,7 @@ def publish_to_google_sheets(project_id: str, payload: dict[str, Any]) -> dict[s
             missing.append(GOOGLE_MANUAL_SHEET)
         if missing:
             sheets_api_request("POST", f"/spreadsheets/{spreadsheet_id}:batchUpdate", access_token, payload={
-                "requests": [{"addSheet": {"properties": {"title": title, "hidden": title == "07_ArcNote資料"}}} for title in missing]
+                "requests": [{"addSheet": {"properties": {"title": title, "hidden": title == GOOGLE_METADATA_SHEET}}} for title in missing]
             })
             metadata = sheets_api_request("GET", f"/spreadsheets/{spreadsheet_id}", access_token, params={"fields": "spreadsheetId,spreadsheetUrl,properties.title,sheets.properties"})
             properties = google_sheet_properties(metadata)
@@ -3997,7 +4006,7 @@ def publish_to_google_sheets(project_id: str, payload: dict[str, Any]) -> dict[s
             value_data.append({
                 "range": f"'{GOOGLE_MANUAL_SHEET}'!A1",
                 "majorDimension": "ROWS",
-                "values": [["節點 ID／主題", "人工備註"], ["（這張工作表由團隊自由使用）", "ArcNote 後續發佈不會清除或覆寫這裡。"]],
+                "values": [["節點 ID／主題", "人工備註"], ["（這張工作表由團隊自由使用）", "ArcADVtools 後續發佈不會清除或覆寫這裡。"]],
             })
         sheets_api_request("POST", f"/spreadsheets/{spreadsheet_id}/values:batchUpdate", access_token, payload={
             "valueInputOption": "RAW", "includeValuesInResponse": False, "data": value_data,
@@ -4012,7 +4021,7 @@ def publish_to_google_sheets(project_id: str, payload: dict[str, Any]) -> dict[s
             "project_name": data["project"]["name"],
             "spreadsheet_id": spreadsheet_id,
             "spreadsheet_url": str(metadata.get("spreadsheetUrl") or f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit"),
-            "spreadsheet_title": str(metadata.get("properties", {}).get("title") or f"{data['project']['name']}｜ArcNote 開發資料"),
+            "spreadsheet_title": str(metadata.get("properties", {}).get("title") or f"{data['project']['name']}｜ArcADVtools 開發資料"),
             "created": created,
             "published_at": published_at,
             "revision": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
@@ -4084,7 +4093,7 @@ def mcp_connection_info(request: Request) -> dict[str, Any]:
         command, args, cwd = sys.executable, ["-m", "backend.mcp_stdio"], str(BUNDLE_ROOT)
     return {
         **mcp_settings(), "http_url": f"http://127.0.0.1:{port}/mcp", "stdio_command": command, "stdio_args": args,
-        "stdio_cwd": cwd, "stdio_env": {} if port == 47653 else {"ARCNOTE_MCP_URL": f"http://127.0.0.1:{port}/mcp"},
+        "stdio_cwd": cwd, "stdio_env": {} if port == 47653 else {"ARCADVTOOLS_MCP_URL": f"http://127.0.0.1:{port}/mcp"},
     }
 
 
@@ -4323,7 +4332,7 @@ PLAYTHROUGH_RUNNER_PATH = BUNDLE_ROOT / "backend" / "app" / "playthrough_runner.
 
 def node_runtime() -> str | None:
     """Prefer the Node.js that ships with Playwright (also inside the installer), then a system Node."""
-    override = os.environ.get("ARCNOTE_NODE", "").strip()
+    override = (os.environ.get("ARCADVTOOLS_NODE") or os.environ.get("ARCNOTE_NODE", "")).strip()
     if override and Path(override).is_file():
         return override
     try:
