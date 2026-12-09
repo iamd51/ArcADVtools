@@ -2,7 +2,7 @@
 
 [English](README.md) · [日本語](README.ja.md) · **繁體中文**
 
-[![CI](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml/badge.svg)](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml)
+[![CI](https://github.com/iamd51/ArcADVtools/actions/workflows/ci.yml/badge.svg)](https://github.com/iamd51/ArcADVtools/actions/workflows/ci.yml)
 
 Local-first 的遊戲劇情路線圖、正文與開發腳本編輯器。它把章節、分支、正文、腳本、角色、地點、變數與素材放在同一份可搬移的專案資料中，讓編劇、企劃與開發組可以使用同一個資料來源協作。
 
