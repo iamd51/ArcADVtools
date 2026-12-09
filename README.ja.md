@@ -2,7 +2,7 @@
 
 [English](README.md) · **日本語** · [繁體中文](README.zh-TW.md)
 
-[![CI](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml/badge.svg)](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml)
+[![CI](https://github.com/iamd51/ArcADVtools/actions/workflows/ci.yml/badge.svg)](https://github.com/iamd51/ArcADVtools/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **分岐のあるゲーム（ADV／ビジュアルノベル／RPG）向けの、ローカルファーストなシナリオ・ルート設計ツールです。MCP サーバーを内蔵しており、Grok Build などの AI エージェントが文章のアウトラインを「実際に遊べて、検証済みのルートマップ」に変換できます。**

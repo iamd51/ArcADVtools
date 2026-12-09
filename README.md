@@ -2,7 +2,7 @@
 
 **English** · [日本語](README.ja.md) · [繁體中文](README.zh-TW.md)
 
-[![CI](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml/badge.svg)](https://github.com/iamd51/ArcNote/actions/workflows/ci.yml)
+[![CI](https://github.com/iamd51/ArcADVtools/actions/workflows/ci.yml/badge.svg)](https://github.com/iamd51/ArcADVtools/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **A local-first story route planner for branching games (ADV / visual novels / RPGs) — and an MCP server that lets AI agents like Grok Build turn a written outline into a playable, verified route map.**
