@@ -3,9 +3,9 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 const MCP_URL = 'http://127.0.0.1:8000/mcp'
 
 async function screenshot(page: Page, name: string) {
-  if (!process.env.ARCNOTE_QA_SCREENSHOTS) return
+  if (!process.env.ARCADVTOOLS_QA_SCREENSHOTS) return
   await page.waitForTimeout(800)
-  await page.screenshot({ path: `${process.env.ARCNOTE_QA_SCREENSHOTS}/${name}.png` })
+  await page.screenshot({ path: `${process.env.ARCADVTOOLS_QA_SCREENSHOTS}/${name}.png` })
 }
 
 async function callTool(request: APIRequestContext, name: string, args: Record<string, unknown>) {
@@ -29,9 +29,9 @@ test('an AI agent connected over MCP adds chapters that appear live and can be u
   await expect(settings.getByRole('radio', { name: /可以修改/ })).toHaveAttribute('aria-checked', 'true')
   await expect(settings.locator('pre')).toHaveText(MCP_URL)
   await settings.getByRole('tab', { name: 'Grok Build' }).click()
-  await expect(settings.locator('pre')).toContainText(`grok mcp add --transport http arcnote ${MCP_URL}`)
+  await expect(settings.locator('pre')).toContainText(`grok mcp add --transport http arcadvtools ${MCP_URL}`)
   await settings.getByRole('tab', { name: 'Codex' }).click()
-  await expect(settings.locator('pre')).toContainText('[mcp_servers.arcnote]')
+  await expect(settings.locator('pre')).toContainText('[mcp_servers.arcadvtools]')
   await screenshot(page, 'mcp-01-settings')
 
   // Act as an agent: preview a plan, then commit it.

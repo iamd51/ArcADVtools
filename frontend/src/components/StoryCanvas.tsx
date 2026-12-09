@@ -300,7 +300,7 @@ export function StoryCanvas() {
   }, [])
 
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('arcnote:playthrough', { detail: { active: playing } }))
+    window.dispatchEvent(new CustomEvent('arcadvtools:playthrough', { detail: { active: playing } }))
   }, [playing])
 
   // Leave play mode if the current node disappears (for example after switching projects).

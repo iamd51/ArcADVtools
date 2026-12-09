@@ -453,12 +453,12 @@ test('image annotations create all tools, persist, and appear in offline export'
 
 test('Google Sheets publishing updates a selected spreadsheet and protects manual notes', async ({ page }) => {
   const pageErrors = collectPageErrors(page)
-  const spreadsheetId = '1ArcNoteE2ESpreadsheetId9876543210'
+  const spreadsheetId = '1ArcADVtoolsE2ESpreadsheetId9876543210'
   let publishPayload: { mode?: string; spreadsheet_id?: string } | null = null
   const tables = [
     ['01_劇情大綱', 8, false], ['02_完整腳本', 6, false], ['03_選項與分支', 9, false],
     ['04_變數與旗標', 2, false], ['05_素材需求', 3, false], ['06_修改資訊', 1, false],
-    ['07_ArcNote資料', 30, true],
+    ['07_ArcADVtools資料', 30, true],
   ].map(([title, row_count, hidden]) => ({ title, row_count, column_count: 8, hidden }))
 
   await page.route('**/api/projects/project-yumachi/publishes/google-sheets/status', async (route) => {
@@ -470,7 +470,7 @@ test('Google Sheets publishing updates a selected spreadsheet and protects manua
       spreadsheet: {
         project_name: '幽町奇譚', spreadsheet_id: spreadsheetId,
         spreadsheet_url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-        spreadsheet_title: '幽町奇譚｜ArcNote 開發資料', created: true,
+        spreadsheet_title: '幽町奇譚｜ArcADVtools 開發資料', created: true,
         published_at: '2026-07-29T10:00:00+08:00', revision: 'old', sheet_count: 7, row_count: 59,
       },
       tables,
@@ -482,7 +482,7 @@ test('Google Sheets publishing updates a selected spreadsheet and protects manua
     await route.fulfill({ json: {
       project_name: '幽町奇譚', spreadsheet_id: spreadsheetId,
       spreadsheet_url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-      spreadsheet_title: '幽町奇譚｜ArcNote 開發資料', created: false,
+      spreadsheet_title: '幽町奇譚｜ArcADVtools 開發資料', created: false,
       published_at: '2026-07-29T10:15:00+08:00', revision: 'new', sheet_count: 7, row_count: 59,
     } })
   })

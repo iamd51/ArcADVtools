@@ -56,7 +56,7 @@
 - 寫入後記錄 agent event；前端 `AgentChangeWatcher` 每 2.5 秒輪詢，偵測到新事件就先儲存未送出的編輯、重新載入並聚焦新節點，通知中的「復原」會還原該次的 `pre_import` 備份。
 - 修改既有路線圖由 `backend/app/agent_edits.py` 規劃：在 `graph_data` 的副本上依序套用 changes、解析 readable_id 與新節點 key、為新節點找不重疊的位置，並比較套用前後的流程問題。`apply_agent_changes` 先比對預覽時的路線圖指紋，不同就拒絕，再建立 `pre_agent` 備份並在單一 transaction 中重播操作；被修改的節點前後各記一個版本。
 - 前端收到代理事件時呼叫 `flushPendingEdits`：只送出尚未儲存的正文草稿、最後一筆 debounce 中的節點／連線與旗標，而不是像 `forceSave` 重送全部節點，避免用舊畫面覆蓋代理的修改。
-- 路線驗證工具（`simulate_route`、`explore_routes`）透過 `playthrough_runner.mjs` 呼叫同一份試玩引擎：後端把 `graph_data` 與任務以 JSON 傳給 Node.js 子程序。Node.js 優先使用 Playwright 隨附的執行檔（安裝包本來就為 PDF 匯出而包含），其次是 `ARCNOTE_NODE` 或系統 Node。`explore_routes` 以「節點 + 旗標值」為狀態做廣度優先搜尋，記錄每條連線是否曾經可選。
+- 路線驗證工具（`simulate_route`、`explore_routes`）透過 `playthrough_runner.mjs` 呼叫同一份試玩引擎：後端把 `graph_data` 與任務以 JSON 傳給 Node.js 子程序。Node.js 優先使用 Playwright 隨附的執行檔（安裝包本來就為 PDF 匯出而包含），其次是 `ARCADVTOOLS_NODE` 或系統 Node。`explore_routes` 以「節點 + 旗標值」為狀態做廣度優先搜尋，記錄每條連線是否曾經可選。
 - `backend/mcp_stdio.py` 是只用標準函式庫的 stdio 轉接器，封裝為主控台程式 `ArcADVtools-mcp.exe`，把每行 JSON-RPC 轉送到執行中的 `/mcp`；敘事工坊未開啟時仍完成 initialize，工具呼叫則回報需要先開啟程式。
 
 ## 試玩模式

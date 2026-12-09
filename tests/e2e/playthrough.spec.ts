@@ -3,9 +3,9 @@ import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 
 async function screenshot(page: Page, name: string) {
-  if (!process.env.ARCNOTE_QA_SCREENSHOTS) return
+  if (!process.env.ARCADVTOOLS_QA_SCREENSHOTS) return
   await page.waitForTimeout(800)
-  await page.screenshot({ path: `${process.env.ARCNOTE_QA_SCREENSHOTS}/${name}.png` })
+  await page.screenshot({ path: `${process.env.ARCADVTOOLS_QA_SCREENSHOTS}/${name}.png` })
 }
 
 test('play mode walks a branch on the canvas with choices, flags, back and exit', async ({ page }) => {

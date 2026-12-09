@@ -10,7 +10,7 @@ test('the interface can switch between Traditional Chinese, English and Japanese
   await page.getByRole('button', { name: '設定', exact: true }).click()
   await page.getByRole('radio', { name: 'English' }).click()
   await expect(page.locator('.new-node-wrap').getByRole('button', { name: 'Add node' })).toBeVisible()
-  await expect(page).toHaveTitle('ArcNote')
+  await expect(page).toHaveTitle('ArcADVtools')
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await expect(page.getByRole('button', { name: 'Check flow' })).toBeVisible()
 

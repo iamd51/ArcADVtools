@@ -49,7 +49,7 @@ def create_image_templates(project_dir: Path) -> tuple[list[Path], list[Path]]:
         image = Image.new("RGB", (320, 180), color)
         draw = ImageDraw.Draw(image)
         draw.rectangle((12, 12, 308, 168), outline=(245, 248, 252), width=3)
-        draw.text((24, 24), f"ArcNote PERF {index + 1:02d}", fill=(255, 255, 255))
+        draw.text((24, 24), f"ArcADVtools PERF {index + 1:02d}", fill=(255, 255, 255))
         web_path = template_root / f"web-{index:02d}.png"
         thumbnail_path = template_root / f"thumb-{index:02d}.png"
         image.save(web_path, optimize=True)

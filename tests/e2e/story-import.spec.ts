@@ -22,7 +22,7 @@ graph LR
 `
 
 async function screenshot(page: Page, name: string) {
-  if (process.env.ARCNOTE_QA_SCREENSHOTS) await page.screenshot({ path: `${process.env.ARCNOTE_QA_SCREENSHOTS}/${name}.png` })
+  if (process.env.ARCADVTOOLS_QA_SCREENSHOTS) await page.screenshot({ path: `${process.env.ARCADVTOOLS_QA_SCREENSHOTS}/${name}.png` })
 }
 
 async function fetchGraph(page: Page) {

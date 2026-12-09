@@ -53,8 +53,8 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
         collapsedBeforePlay.current = null
       }
     }
-    window.addEventListener('arcnote:playthrough', onPlaythrough)
-    return () => window.removeEventListener('arcnote:playthrough', onPlaythrough)
+    window.addEventListener('arcadvtools:playthrough', onPlaythrough)
+    return () => window.removeEventListener('arcadvtools:playthrough', onPlaythrough)
   }, [mode])
   const documentTimer = useRef<ReturnType<typeof setTimeout>>()
   const scriptTimer = useRef<ReturnType<typeof setTimeout>>()
@@ -166,8 +166,8 @@ export function BottomEditor({ mode = 'panel' }: { mode?: 'panel' | 'page' }) {
       const detail = (event as CustomEvent<{ promises: Promise<void>[] }>).detail
       detail?.promises.push(flushCurrentDocument(), flushScripts())
     }
-    window.addEventListener('arcnote:flush-editors', flushForSave)
-    return () => window.removeEventListener('arcnote:flush-editors', flushForSave)
+    window.addEventListener('arcadvtools:flush-editors', flushForSave)
+    return () => window.removeEventListener('arcadvtools:flush-editors', flushForSave)
   }, [editor])
 
   useEffect(() => {

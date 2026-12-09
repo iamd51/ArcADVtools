@@ -105,7 +105,7 @@ def _protect_windows(value: str) -> str:
     source = DataBlob(len(raw), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_byte)))
     protected = DataBlob()
     if not ctypes.windll.crypt32.CryptProtectData(
-        ctypes.byref(source), "ArcNote Google OAuth", None, None, None, 0, ctypes.byref(protected)
+        ctypes.byref(source), "ArcADVtools Google OAuth", None, None, None, 0, ctypes.byref(protected)
     ):
         raise ctypes.WinError()
     try:

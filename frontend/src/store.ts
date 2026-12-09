@@ -399,7 +399,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   },
   forceSave: async () => {
     const editorFlushes: Promise<void>[] = []
-    window.dispatchEvent(new CustomEvent('arcnote:flush-editors', { detail: { promises: editorFlushes } }))
+    window.dispatchEvent(new CustomEvent('arcadvtools:flush-editors', { detail: { promises: editorFlushes } }))
     await Promise.allSettled(editorFlushes)
     const graph = get().graph
     if (!graph) return
@@ -422,7 +422,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     // Save only what the user has not sent yet (editor drafts, the last debounced node/edge, dirty flags).
     // Unlike forceSave this never re-sends every node, so changes made elsewhere (e.g. by an AI agent) survive.
     const editorFlushes: Promise<void>[] = []
-    window.dispatchEvent(new CustomEvent('arcnote:flush-editors', { detail: { promises: editorFlushes } }))
+    window.dispatchEvent(new CustomEvent('arcadvtools:flush-editors', { detail: { promises: editorFlushes } }))
     await Promise.allSettled(editorFlushes)
     const graph = get().graph
     if (!graph) return

@@ -74,7 +74,7 @@ npm run dev
 - 可攜式 Windows 執行檔、系統匣控制、每位使用者獨立資料目錄，以及 Inno Setup 安裝／解除安裝流程
 - production 前端依 React、路線圖、正文編輯器、圖示與共用套件拆分快取；素材選擇器只在第一次開啟時下載
 - 一鍵建立本機 Figma 發佈快照；搭配內附的「敘事工坊接收器」，可把封面、節點卡片與路線連線更新成 Figma Design／FigJam 可編輯圖層
-- 一鍵建立或更新 Google 試算表；七張 ArcNote 管理資料表使用 RAW 單向寫入，隱藏 UUID 對照表保留穩定關聯，`99_人工備註` 與其他自建工作表不會被覆寫
+- 一鍵建立或更新 Google 試算表；七張 ArcADVtools 管理資料表使用 RAW 單向寫入，隱藏 UUID 對照表保留穩定關聯，`99_人工備註` 與其他自建工作表不會被覆寫
 - 空白、視覺小說、手遊活動劇情與恐怖探索四種內建模板
 - 可將目前專案另存為自訂故事骨架，之後建立專案時套用或刪除；套用會產生全新 ID，且不帶入正文、腳本、角色地點、圖片、素材與附件
 - 自訂模板帶有格式版本；舊版自動升級，較新且不相容的模板會明確停用但仍可刪除
@@ -171,7 +171,7 @@ Figma 的 REST API 不提供任意畫布圖層寫入，因此敘事工坊採用�
 
 第一次使用需在 Google Cloud 建立「電腦版應用程式」OAuth 用戶端：啟用 Google Sheets API、設定 OAuth 同意畫面、把實際使用帳戶加入測試使用者，再下載 JSON。從敘事工坊頂部按「Google Sheets」，匯入該 JSON 並完成 Google 授權；詳細設定與安全邊界見 [docs/google-sheets.md](docs/google-sheets.md)。
 
-發佈時可以建立新試算表，或貼上既有 Google Sheets 網址更新。ArcNote 只管理 `01_劇情大綱` 至 `07_ArcNote資料` 的固定欄位，並使用 RAW 值避免文字被當成公式；`99_人工備註`、其他工作表，以及 ArcNote 欄位以外的內容都會保留。本機 `.storyproject` 永遠是主資料，不支援從 Sheets 反向同步。
+發佈時可以建立新試算表，或貼上既有 Google Sheets 網址更新。ArcADVtools 只管理 `01_劇情大綱` 至 `07_ArcADVtools資料` 的固定欄位，並使用 RAW 值避免文字被當成公式；`99_人工備註`、其他工作表，以及 ArcADVtools 欄位以外的內容都會保留。本機 `.storyproject` 永遠是主資料，不支援從 Sheets 反向同步。
 
 ## 驗證
 
