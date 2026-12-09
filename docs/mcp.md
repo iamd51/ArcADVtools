@@ -1,6 +1,6 @@
 # AI 代理連線（MCP）
 
-敘事工坊內建 [Model Context Protocol](https://modelcontextprotocol.io/) 伺服器。Codex、Claude、WorkBuddy、Cursor 等支援 MCP 的 AI 代理連上後，可以讀取路線圖，或把你丟給它的大綱整理成新的章節匯入。
+敘事工坊內建 [Model Context Protocol](https://modelcontextprotocol.io/) 伺服器。Grok Build、Codex、Claude、WorkBuddy、Cursor 等支援 MCP 的 AI 代理連上後，可以讀取路線圖，或把你丟給它的大綱整理成新的章節匯入。
 
 ## 開啟
 
@@ -17,7 +17,7 @@
 
 | 方式 | 位址 | 適用 |
 | --- | --- | --- |
-| 網址（Streamable HTTP） | `http://127.0.0.1:47653/mcp`（安裝版） | Codex、Claude Code、Cursor 與多數新工具 |
+| 網址（Streamable HTTP） | `http://127.0.0.1:47653/mcp`（安裝版） | Grok Build、Codex、Claude Code、Cursor 與多數新工具 |
 | 指令啟動（stdio） | `ArcADVtools-mcp.exe`（與 `ArcADVtools.exe` 同資料夾） | Claude Desktop 等只能啟動本機指令的工具 |
 
 開發模式（`npm run dev`）的網址是 `http://127.0.0.1:8000/mcp`，指令是 `python -m backend.mcp_stdio`（工作目錄為專案根目錄，環境變數 `ARCNOTE_MCP_URL=http://127.0.0.1:8000/mcp`）。設定面板會直接顯示正確的值。
@@ -25,6 +25,21 @@
 指令啟動版只是轉接器：它把訊息轉給正在執行的敘事工坊，所以敘事工坊需要先開著；沒開時代理會看到「無法連線到敘事工坊」的提示。
 
 ### 常見工具設定範例
+
+Grok Build（xAI 的程式代理，原生支援 MCP）：
+
+```bash
+grok mcp add --transport http arcnote http://127.0.0.1:47653/mcp
+```
+
+或加到 `~/.grok/config.toml`：
+
+```toml
+[mcp_servers.arcnote]
+url = 'http://127.0.0.1:47653/mcp'
+```
+
+加好後執行 `grok mcp list`（或在 Grok Build 中輸入 `/mcps`）確認已連線，再對它說「把這份大綱拉成流程圖，用 explore_routes 檢查後回報」。
 
 Codex（`~/.codex/config.toml`）：
 
