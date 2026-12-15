@@ -42,4 +42,6 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: packaging/installer/ArcADVtools-Setup-*.exe
+          name: ArcADVtools ${{ github.ref_name }}
+          body_path: docs/releases/${{ github.ref_name }}.md
           generate_release_notes: true

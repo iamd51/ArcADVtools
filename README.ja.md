@@ -80,7 +80,7 @@ Grok への依頼例：
 
 ```powershell
 .\packaging\build_windows.ps1            # 初回は -InstallInnoSetup を付ける
-# → packaging\installer\ArcADVtools-Setup-0.1.8.exe
+# → packaging\installer\ArcADVtools-Setup-0.2.0.exe
 ```
 
 インストーラーはまだコード署名されていないため、初回起動時に SmartScreen が表示されることがあります（「詳細情報 → 実行」）。

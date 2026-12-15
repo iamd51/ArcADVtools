@@ -74,7 +74,7 @@ Clients that only launch local commands (e.g. Claude Desktop) can use the bundle
 
 ```powershell
 .\packaging\build_windows.ps1            # add -InstallInnoSetup the first time
-# → packaging\installer\ArcADVtools-Setup-0.1.8.exe
+# → packaging\installer\ArcADVtools-Setup-0.2.0.exe
 ```
 
 The installer is not code-signed yet; on first launch Windows may show SmartScreen ("More info → Run anyway").
@@ -98,7 +98,7 @@ On Windows you can also double-click `啟動敘事工坊.bat`, which installs de
 - **MCP server**: dependency-free JSON-RPC over Streamable HTTP at `/mcp` ([backend/app/mcp_server.py](backend/app/mcp_server.py)), plus a stdio bridge ([backend/mcp_stdio.py](backend/mcp_stdio.py)).
 - **Play engine**: one ES module ([backend/app/playthrough_engine.mjs](backend/app/playthrough_engine.mjs)) shared by the canvas, the offline HTML export and the agent verification tools.
 
-More: [architecture](docs/architecture.md) · [design decisions](docs/decisions.md) · [MCP guide](docs/mcp.md) · [release notes](docs/releases/v0.1.8.md) (Chinese).
+More: [architecture](docs/architecture.md) · [design decisions](docs/decisions.md) · [MCP guide](docs/mcp.md) · [release notes](docs/releases/v0.2.0.md).
 
 ## Tests
 

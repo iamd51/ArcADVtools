@@ -149,7 +149,7 @@ export function TopBar() {
     <header className="topbar">
       <div className="brand-block">
         <div className="brand-mark" aria-hidden="true">{t('羽')}</div>
-        <div><strong>{t('敘事工坊')}</strong><span>v0.1.8</span></div>
+        <div><strong>{t('敘事工坊')}</strong><span>v0.2.0</span></div>
       </div>
       <ProjectManager />
       <div className="new-node-wrap" ref={menuRef}>
